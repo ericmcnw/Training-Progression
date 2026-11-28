@@ -776,6 +776,10 @@ model RoutineLog {
   // Display name resolution prefers activityType.name when present (see
   // getRoutineDisplayName).
   activityTypeId  String?
+  // Source activity id when the log came from a Strava export rather than
+  // being typed in. Unique so re-running the importer adopts the existing row
+  // instead of creating a second one; null on every hand-logged row.
+  stravaActivityId String? @unique
   // Structured interval data for types where activityType.usesIntervals
   // is true (Interval Run, Sprint, etc.). Shape: { reps: number,
   // workDistanceM?: number, workDurationSec?: number, restSec?: number,
