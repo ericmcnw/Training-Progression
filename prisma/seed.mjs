@@ -803,7 +803,7 @@ const starterExercises = [
   { name: "Serratus Punch", unit: "REPS", supportsWeight: true, metadata: ["shoulders", "upper-back", "push", "upper-body", "rehab"] },
   { name: "Wall Angel", unit: "REPS", supportsWeight: false, metadata: ["shoulders", "upper-back", "upper-body", "mobility", "rehab"] },
   { name: "Scapular Push-Up", unit: "REPS", supportsWeight: false, metadata: ["shoulders", "upper-back", "push", "upper-body", "rehab"] },
-  { name: "Prone Y Raise", unit: "REPS", supportsWeight: false, metadata: ["shoulders", "upper-back", "pull", "upper-body", "rehab"] },
+  { name: "Prone Y Raise", unit: "REPS", supportsWeight: true, metadata: ["shoulders", "upper-back", "pull", "upper-body", "rehab"] },
   { name: "Prone T Raise", unit: "REPS", supportsWeight: false, metadata: ["shoulders", "upper-back", "pull", "upper-body", "rehab"] },
   { name: "Prone W Raise", unit: "REPS", supportsWeight: false, metadata: ["shoulders", "upper-back", "pull", "upper-body", "rehab"] },
   { name: "Cuban Rotation", unit: "REPS", supportsWeight: true, metadata: ["shoulders", "upper-back", "pull", "upper-body", "rotation", "rehab"] },
