@@ -7,7 +7,7 @@ import TodayReadingControl from "@/app/focus/TodayReadingControl";
 import { levelColor } from "@/app/focus/[id]/InjuryPanel";
 import type { FocusDetail } from "@/app/focus/data";
 import type { ProgramDetailData } from "@/app/programs/detail-data";
-import type { OverviewPhase, OverviewStep, PainSignal, ProgramOverviewData, Readout } from "@/app/programs/overview-data";
+import type { Notable, OverviewPhase, OverviewStep, PainSignal, ProgramOverviewData, Readout } from "@/app/programs/overview-data";
 import { BlockSummary, GoalRow, NamedOutcomes, ProjectionLine } from "@/app/programs/[id]/ProgramDetailViews";
 import type { WeekPlanLine } from "@/lib/program-plan";
 
@@ -20,21 +20,25 @@ export default function ProgramOverview({
   detail,
   overview,
   accent,
+  planBoard,
 }: {
   focus: FocusDetail;
   detail: Detail;
   overview: ProgramOverviewData;
   accent: string;
+  /** The week-by-week editor, rendered inline so checking and adjusting share one page. */
+  planBoard: React.ReactNode;
 }) {
   const current = overview.currentIndex != null ? overview.phases[overview.currentIndex] : null;
   const ahead = overview.currentIndex != null ? overview.phases.slice(overview.currentIndex + 1) : [];
   const behind = overview.currentIndex != null ? overview.phases.slice(0, overview.currentIndex) : [];
   const activeBlocks = detail.blocks.filter((block) => block.status === "ACTIVE" || block.status === "DRAFT");
 
+  const scheduled = detail.schedule.next.slice(0, 4);
+  const hasSignal = overview.pain || overview.readouts.length || overview.limiters.length || detail.goalLinks.length || detail.frequencyGoalLinks.length;
+
   return (
     <div style={stack}>
-      {overview.next ? <NextPhaseCard programId={detail.id} next={overview.next} /> : null}
-
       <Section title={current ? "This phase" : "Steps"} meta={stepCount(overview.currentSteps)}>
         {current?.description ? <p style={bodyCopy}>{current.description}</p> : null}
         {overview.currentSteps.length ? (
@@ -42,11 +46,12 @@ export default function ProgramOverview({
             {overview.currentSteps.map((step) => <StepRow key={step.id} step={step} accent={accent} />)}
           </div>
         ) : (
-          <Empty>No steps in this phase yet. Add them from Edit.</Empty>
+          <Empty>No steps in this phase yet. <Link href={`/programs/${detail.id}/edit`} style={inlineLink}>Add steps</Link></Empty>
         )}
+        {overview.next ? <NextPhaseCard programId={detail.id} next={overview.next} /> : null}
       </Section>
 
-      <Section title="This week" action={<Link href={`/programs/${detail.id}?view=weekly`} style={textLink}>Weekly plan</Link>}>
+      <Section title="Week by week" id="weeks" meta={overview.week.plan.length ? "Tap a week to change it" : undefined}>
         {overview.week.plan.length ? (
           <div style={list}>
             {overview.week.plan.map((line) => (
@@ -61,14 +66,11 @@ export default function ProgramOverview({
               </div>
             ))}
           </div>
-        ) : (
-          <Empty>
-            No increases planned. <Link href={`/programs/${detail.id}?view=weekly`} style={inlineLink}>Plan an exercise</Link>
-          </Empty>
-        )}
-        {detail.schedule.next.length ? (
+        ) : null}
+        {planBoard}
+        {scheduled.length ? (
           <div style={list}>
-            {detail.schedule.next.slice(0, 4).map((session) => (
+            {scheduled.map((session) => (
               <LogRow
                 key={session.id}
                 title={session.label}
@@ -78,68 +80,87 @@ export default function ProgramOverview({
             ))}
           </div>
         ) : null}
-        <div style={list}>
-          {overview.week.routines.map((routine) => (
-            <LogRow
-              key={routine.id}
-              title={routine.name}
-              meta={[
-                routine.thisWeek ? `${routine.thisWeek}× this week` : "not yet this week",
-                routine.lastYmd ? `last ${day(routine.lastYmd)}` : null,
-              ].filter(Boolean).join(" · ")}
-              href={`/routines/${routine.id}/log?programId=${encodeURIComponent(detail.id)}`}
-            />
-          ))}
-        </div>
         {activeBlocks.map((block) => <BlockSummary key={block.id} block={block} accent={accent} />)}
       </Section>
 
-      <Section title="Is it working?">
-        {overview.pain ? <PainCard pain={overview.pain} /> : null}
-        {overview.readouts.map((readout) =>
-          readout.kind === "weekly" ? (
-            <WeeklyCard key={readout.key} readout={readout} accent={accent} />
-          ) : (
-            <div key={readout.key} style={painCard}>
-              <span style={eyebrow}>{readout.title}</span>
-              <strong style={cardHeadline}>{readout.headline}</strong>
-              {readout.meta ? <span style={rowMeta}>{readout.meta}</span> : null}
+      {hasSignal ? (
+        <Section title="Is it working?">
+          {overview.pain ? <PainCard pain={overview.pain} /> : null}
+          {overview.limiters.map((limiter) => (
+            <div key={limiter.injuryName} style={limiterCard}>
+              <span style={{ ...eyebrow, color: "#f5c46a" }}>Also limiting</span>
+              <strong style={cardHeadline}>{limiter.injuryName} at {limiter.level}{limiter.steadyDays > 1 ? ` for ${limiter.steadyDays} days` : ""}</strong>
+              <span style={rowMeta}>{limiter.zoneLabel}. Not this program&apos;s injury, but it can cap what this program asks for.</span>
             </div>
-          ),
+          ))}
+          {detail.goalLinks.length || detail.frequencyGoalLinks.length ? (
+            <div style={list}>
+              {detail.goalLinks.map((link) => <GoalRow key={link.goal.id} name={link.goal.name} role={link.role} href={link.progress?.detailHref ?? `/plan/goals/${link.goal.id}`} progress={link.progress} accent={accent} />)}
+              {detail.frequencyGoalLinks.map((link) => <GoalRow key={link.frequencyGoal.id} name={link.frequencyGoal.name} role={link.role} href={link.progress?.detailHref} progress={link.progress} accent={accent} />)}
+            </div>
+          ) : null}
+          {overview.readouts.map((readout) =>
+            readout.kind === "weekly" ? (
+              <WeeklyCard key={readout.key} readout={readout} accent={accent} />
+            ) : (
+              <div key={readout.key} style={painCard}>
+                <span style={eyebrow}>{readout.title}</span>
+                <strong style={cardHeadline}>{readout.headline}</strong>
+                {readout.meta ? <span style={rowMeta}>{readout.meta}</span> : null}
+              </div>
+            ),
+          )}
+          {!overview.pain ? <ProjectionLine focus={focus} /> : null}
+        </Section>
+      ) : null}
+
+      <Section
+        title="Notable"
+        action={<Link href={`/programs/${detail.id}?view=progress`} style={textLink}>History</Link>}
+      >
+        {overview.notable.length ? (
+          <ol style={timeline}>
+            {overview.notable.map((item) => <NotableRow key={item.key} item={item} />)}
+          </ol>
+        ) : (
+          <Empty>Nothing yet. Ticked steps, new bests and phase changes show up here on their own.</Empty>
         )}
-        {overview.limiters.map((limiter) => (
-          <div key={limiter.injuryName} style={limiterCard}>
-            <span style={{ ...eyebrow, color: "#f5c46a" }}>Also limiting</span>
-            <strong style={cardHeadline}>{limiter.injuryName} at {limiter.level}{limiter.steadyDays > 1 ? ` for ${limiter.steadyDays} days` : ""}</strong>
-            <span style={rowMeta}>{limiter.zoneLabel}. Not this program&apos;s injury, but it can cap what this program asks for.</span>
-          </div>
-        ))}
-        {detail.goalLinks.length || detail.frequencyGoalLinks.length ? (
-          <div style={list}>
-            {detail.goalLinks.map((link) => <GoalRow key={link.goal.id} name={link.goal.name} role={link.role} href={link.progress?.detailHref ?? `/plan/goals/${link.goal.id}`} progress={link.progress} accent={accent} />)}
-            {detail.frequencyGoalLinks.map((link) => <GoalRow key={link.frequencyGoal.id} name={link.frequencyGoal.name} role={link.role} href={link.progress?.detailHref} progress={link.progress} accent={accent} />)}
-          </div>
-        ) : null}
         <div style={rowMeta}>
-          {detail.activity.total8Weeks} sessions in 8 weeks{detail.activity.lastYmd ? ` · last ${day(detail.activity.lastYmd)}` : ""} ·{" "}
-          <Link href={`/programs/${detail.id}?view=progress`} style={inlineLink}>History</Link>
+          {detail.activity.total8Weeks} sessions in 8 weeks{detail.activity.lastYmd ? ` · last ${day(detail.activity.lastYmd)}` : ""}
         </div>
-        {!overview.pain ? <ProjectionLine focus={focus} /> : null}
       </Section>
+
+      {overview.week.routines.length ? (
+        <Section title="Routines">
+          <div style={list}>
+            {overview.week.routines.map((routine) => (
+              <LogRow
+                key={routine.id}
+                title={routine.name}
+                meta={[
+                  routine.thisWeek ? `${routine.thisWeek}× this week` : "not yet this week",
+                  routine.lastYmd ? `last ${day(routine.lastYmd)}` : null,
+                ].filter(Boolean).join(" · ")}
+                href={`/routines/${routine.id}/log?programId=${encodeURIComponent(detail.id)}`}
+              />
+            ))}
+          </div>
+        </Section>
+      ) : null}
 
       <NamedOutcomes detail={detail} accent={accent} />
 
       {ahead.length || behind.length ? (
-        <details style={disclosure}>
-          <summary style={disclosureSummary}>
-            {ahead.length ? `Road ahead · ${ahead.length} phase${ahead.length === 1 ? "" : "s"}` : "Earlier phases"}
-          </summary>
+        <Section
+          title={ahead.length ? "Ahead" : "Earlier phases"}
+          action={<Link href={`/programs/${detail.id}/edit`} style={textLink}>Edit phases</Link>}
+        >
           <div style={list}>
             {ahead.map((phase) => <PhaseSummary key={phase.id} phase={phase} accent={accent} />)}
-            {behind.length ? <div style={{ ...eyebrow, marginTop: 6 }}>Done</div> : null}
+            {ahead.length && behind.length ? <div style={{ ...eyebrow, marginTop: 6 }}>Done</div> : null}
             {behind.map((phase) => <PhaseSummary key={phase.id} phase={phase} accent={accent} />)}
           </div>
-        </details>
+        </Section>
       ) : null}
 
       {focus.description ? (
@@ -152,30 +173,53 @@ export default function ProgramOverview({
   );
 }
 
+function NotableRow({ item }: { item: Notable }) {
+  return (
+    <li style={timelineItem}>
+      <span style={timelineDate}>{day(item.ymd)}</span>
+      <strong style={{ ...rowTitle, color: item.tone === "win" ? "#7ce8aa" : "rgba(255,255,255,0.9)" }}>{item.title}</strong>
+      {item.detail ? <span style={rowMeta}>{item.detail}</span> : null}
+    </li>
+  );
+}
+
 export function PhaseRail({ stages, accent }: { stages: Array<{ id: string; name: string; status: string }>; accent: string }) {
   if (stages.length === 0) return null;
   const active = stages.findIndex((stage) => stage.status === "ACTIVE");
   const current = active >= 0 ? active : Math.max(0, stages.findIndex((stage) => stage.status === "PLANNED"));
+  const named = stages.length <= RAIL_NAMED_MAX;
   return (
     <div style={{ display: "grid", gap: 7 }}>
-      <div style={{ display: "grid", gridTemplateColumns: `repeat(${stages.length}, minmax(0, 1fr))`, gap: 4 }} aria-hidden>
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${stages.length}, minmax(0, 1fr))`, gap: 6 }}>
         {stages.map((stage, index) => (
-          <span
-            key={stage.id}
-            style={{
-              height: 6,
-              borderRadius: 99,
-              background: index < current ? `${accent}88` : index === current ? accent : "rgba(255,255,255,0.12)",
-            }}
-          />
+          <div key={stage.id} style={{ display: "grid", gap: 6, alignContent: "start", minWidth: 0 }}>
+            <span
+              aria-hidden
+              style={{
+                height: 6,
+                borderRadius: 99,
+                background: index < current ? `${accent}88` : index === current ? accent : "rgba(255,255,255,0.12)",
+              }}
+            />
+            {named ? (
+              <span style={{ fontSize: 11, lineHeight: 1.3, fontWeight: index === current ? 800 : 700, color: index === current ? "#fff" : "rgba(255,255,255,0.55)", overflowWrap: "anywhere" }}>
+                {index + 1} · {stage.name}
+              </span>
+            ) : null}
+          </div>
         ))}
       </div>
-      <strong style={{ fontSize: 13 }}>
-        Phase {current + 1} of {stages.length} · {stages[current].name}
-      </strong>
+      {named ? null : (
+        <strong style={{ fontSize: 13 }}>
+          Phase {current + 1} of {stages.length} · {stages[current].name}
+        </strong>
+      )}
     </div>
   );
 }
+
+// Past four phases the labels wrap into an unreadable block on a phone.
+const RAIL_NAMED_MAX = 4;
 
 function NextPhaseCard({ programId, next }: { programId: string; next: NonNullable<ProgramOverviewData["next"]> }) {
   const met = next.entry?.met === true;
@@ -226,6 +270,7 @@ function NextPhaseCard({ programId, next }: { programId: string; next: NonNullab
 function StepRow({ step, accent }: { step: OverviewStep; accent: string }) {
   const toggle = (step.done ? reopenMilestone : markMilestoneMet).bind(null, step.id);
   const meta = [step.targetText, step.autoGate?.summary, step.carriedFrom ? `from ${step.carriedFrom}` : null].filter(Boolean).join(" · ");
+  const evidence = step.done ? null : step.evidence;
   return (
     <form action={toggle}>
       <button type="submit" style={stepButton} aria-pressed={step.done} aria-label={`${step.done ? "Reopen" : "Mark done"}: ${step.label}`}>
@@ -242,6 +287,7 @@ function StepRow({ step, accent }: { step: OverviewStep; accent: string }) {
         <span style={rowMain}>
           <span style={{ ...stepLabel, color: step.done ? "rgba(255,255,255,0.5)" : "rgba(255,255,255,0.92)" }}>{step.label}</span>
           {meta ? <span style={rowMeta}>{meta}</span> : null}
+          {evidence ? <span style={evidenceText}>{evidence}</span> : null}
         </span>
       </button>
     </form>
@@ -374,9 +420,9 @@ function PhaseSummary({ phase, accent }: { phase: OverviewPhase; accent: string 
   );
 }
 
-function Section({ title, meta, action, children }: { title: string; meta?: string; action?: React.ReactNode; children: React.ReactNode }) {
+function Section({ title, meta, action, id, children }: { title: string; meta?: string; action?: React.ReactNode; id?: string; children: React.ReactNode }) {
   return (
-    <section style={section}>
+    <section id={id} style={section}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}>
         <h2 style={sectionTitle}>{title}</h2>
         {meta ? <span style={rowMeta}>{meta}</span> : action}
@@ -425,9 +471,13 @@ function stepCount(steps: OverviewStep[]) {
 }
 
 const stack: React.CSSProperties = { display: "grid", gap: 22, minWidth: 0 };
-const section: React.CSSProperties = { display: "grid", gap: 10, minWidth: 0 };
+const section: React.CSSProperties = { display: "grid", gap: 10, minWidth: 0, scrollMarginTop: 16 };
 const sectionTitle: React.CSSProperties = { margin: 0, fontSize: 17, fontWeight: 900 };
 const list: React.CSSProperties = { display: "grid", gap: 7 };
+const evidenceText: React.CSSProperties = { fontSize: 12, lineHeight: 1.45, color: "rgba(255,255,255,0.78)" };
+const timeline: React.CSSProperties = { listStyle: "none", margin: "0 0 0 5px", padding: "0 0 0 14px", display: "grid", gap: 10, borderLeft: "2px solid rgba(255,255,255,0.14)" };
+const timelineItem: React.CSSProperties = { display: "grid", gap: 1 };
+const timelineDate: React.CSSProperties = { fontSize: 11, fontWeight: 800, color: "rgba(255,255,255,0.5)" };
 const row: React.CSSProperties = { minHeight: 52, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "9px 12px", borderRadius: 10, border: "1px solid rgba(255,255,255,0.08)", background: "rgba(255,255,255,0.025)" };
 const rowMain: React.CSSProperties = { display: "grid", gap: 2, minWidth: 0, textAlign: "left" };
 const rowTitle: React.CSSProperties = { fontSize: 14, fontWeight: 800 };

@@ -54,7 +54,7 @@ export default function HomePlanSection({ groups }: { groups: HomePlanGroup[] })
                   {group.programs.map((program, i) => (
                     <span key={program.id}>
                       {i ? ", " : ""}
-                      <Link href={`/programs/${program.id}?view=weekly`} style={programLink}>{program.name}</Link>
+                      <Link href={`/programs/${program.id}#weeks`} style={programLink}>{program.name}</Link>
                     </span>
                   ))}
                 </div>

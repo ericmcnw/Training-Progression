@@ -70,7 +70,7 @@ export default async function EditProgramPage({ params }: { params: Promise<{ id
         <p style={subtitle}>Each section saves on its own. Ticked steps are done — this opens on the first one that still needs you.</p>
       </header>
 
-      <Link href={`/programs/${id}?view=weekly`} style={weeklyPointer}>
+      <Link href={`/programs/${id}#weeks`} style={weeklyPointer}>
         <strong>Weekly plan</strong>
         <span style={minorText}>What you train each week (exercises, runs, sport sessions) and how it increases is planned there.</span>
       </Link>

@@ -38,6 +38,9 @@ export async function getRoutineAims(
       scopeKind: "ROUTINE",
       scopeRef: { in: ids },
       status: "ACTIVE",
+      // A step parked in a phase that hasn't started (or has ended) isn't
+      // this week's aim, even though the step itself is still ACTIVE.
+      OR: [{ stageId: null }, { stage: { status: "ACTIVE" } }],
     },
     select: {
       scopeRef: true,

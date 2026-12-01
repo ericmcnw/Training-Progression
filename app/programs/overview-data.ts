@@ -23,7 +23,11 @@ export type OverviewStep = {
   carriedFrom: string | null;
   /** Auto-evaluated condition (pain/frequency), read from logs. */
   autoGate: MilestoneGateView | null;
+  /** The latest logged fact behind this step ("Last: 40 lb × 8, 7 · Oct 20"). */
+  evidence: string | null;
 };
+
+export type Notable = { key: string; ymd: string; title: string; detail: string | null; tone: "win" | "mark" };
 
 export type OverviewPhase = {
   id: string;
@@ -88,6 +92,7 @@ export type ProgramOverviewData = {
   limiters: Limiter[];
   readouts: Readout[];
   week: { routines: WeekRoutine[]; plan: WeekPlanLine[] };
+  notable: Notable[];
 };
 
 function steadyRun(days: PainDay[]) {
@@ -121,9 +126,11 @@ export async function getProgramOverview(programId: string): Promise<ProgramOver
       linkedInjuryId: true,
       pursuitKey: true,
       objectiveKind: true,
+      startYmd: true,
+      createdAt: true,
       stages: {
         orderBy: { sortOrder: "asc" },
-        select: { id: true, name: true, description: true, status: true },
+        select: { id: true, name: true, description: true, status: true, startedAt: true },
       },
       routineLinks: { orderBy: { sortOrder: "asc" }, select: { routine: { select: { id: true, name: true, isActive: true } } } },
       planItems: { where: { isActive: true }, orderBy: { sortOrder: "asc" }, select: PLAN_ITEM_SELECT },
@@ -135,16 +142,47 @@ export async function getProgramOverview(programId: string): Promise<ProgramOver
     where: { ownerKind: "FOCUS", ownerId: programId, status: { not: "SKIPPED" } },
     orderBy: { sortOrder: "asc" },
     select: {
-      id: true, stageId: true, label: true, targetText: true, status: true,
+      id: true, stageId: true, label: true, targetText: true, status: true, achievedAt: true,
       scopeKind: true, scopeRef: true, gateKind: true, gateNote: true,
       gatePainZoneId: true, gatePainThreshold: true, gatePainDays: true,
       gateFreqPerWeek: true, gateFreqWeeks: true,
     },
   });
-  const [readingsByZone, activityByRoutine] = await Promise.all([
+  const activeStage = program.stages.find((stage) => stage.status === "ACTIVE") ?? null;
+  const phaseStartYmd = activeStage?.startedAt ? toAppYmd(activeStage.startedAt) : null;
+  const sinceYmd = program.startYmd ?? toAppYmd(program.createdAt);
+  const exerciseIds = Array.from(
+    new Set([
+      ...milestones.filter((m) => m.scopeKind === "EXERCISE" && m.scopeRef).map((m) => m.scopeRef!),
+      ...program.planItems.map((item) => item.exerciseId).filter((id): id is string => id != null),
+    ]),
+  );
+  const [readingsByZone, activityByRoutine, exerciseHistory, evidenceByStep] = await Promise.all([
     loadPainGateReadings(milestones),
     loadTrackActivity(milestones, today),
+    loadExerciseHistory(exerciseIds),
+    loadRoutineEvidence(milestones.filter((m) => m.status === "ACTIVE"), phaseStartYmd),
   ]);
+  // Several steps can share one exercise or routine (a ladder). The logged fact
+  // belongs to the rung being worked, so later rungs stay quiet.
+  const currentRung = new Set<string>();
+  const seenScopes = new Set<string>();
+  for (const m of milestones) {
+    if (m.status !== "ACTIVE") continue;
+    const scope = `${m.scopeKind}:${m.scopeRef}`;
+    if (!seenScopes.has(scope)) currentRung.add(m.id);
+    seenScopes.add(scope);
+  }
+  const evidenceOf = (m: (typeof milestones)[number]) => {
+    if (!currentRung.has(m.id)) return null;
+    if (m.scopeKind === "EXERCISE" && m.scopeRef) {
+      const last = exerciseHistory.get(m.scopeRef)?.sessions.at(-1);
+      if (!last) return "Not logged yet";
+      const stale = phaseStartYmd != null && last.ymd < phaseStartYmd;
+      return `${stale ? "Not yet this phase · last" : "Last:"} ${formatSets(last.sets)} · ${formatShort(last.ymd)}`;
+    }
+    return evidenceByStep.get(m.id) ?? null;
+  };
   const gateOf = (m: (typeof milestones)[number]) => {
     if (m.gateKind !== "PAIN" && m.gateKind !== "FREQUENCY") return null;
     return buildMilestoneGate(m, readingsByZone, activityByRoutine, today);
@@ -156,6 +194,7 @@ export async function getProgramOverview(programId: string): Promise<ProgramOver
     done: m.status === "ACHIEVED",
     carriedFrom,
     autoGate: m.status === "ACHIEVED" ? null : gateOf(m),
+    evidence: evidenceOf(m),
   });
 
   const phases: OverviewPhase[] = program.stages.map((stage, index) => {
@@ -210,12 +249,222 @@ export async function getProgramOverview(programId: string): Promise<ProgramOver
   ]);
 
   const nextEntry = upcoming?.entry ? milestones.find((m) => m.id === upcoming.entry!.stepId) ?? null : null;
-  const [week, readouts] = await Promise.all([
+  const isEndurance = program.pursuitKey === "endurance" || program.objectiveKind === "ENDURANCE";
+  const [week, readouts, sendMarks, distanceMarks, painMarks] = await Promise.all([
     loadWeek(program, today),
     loadReadouts(program, nextEntry && upcoming ? { step: nextEntry, phaseNumber: upcoming.number } : null, activityByRoutine, today),
+    program.pursuitKey === "climbing" ? loadHardestSendMarks(sinceYmd) : Promise.resolve([]),
+    isEndurance ? loadDistanceMarks(sinceYmd) : Promise.resolve([]),
+    program.linkedInjuryId ? loadPainLowMarks(program.linkedInjuryId, sinceYmd) : Promise.resolve([]),
   ]);
 
-  return { phases, currentIndex, currentSteps, next, pain, limiters, readouts, week };
+  const notable: Notable[] = [
+    ...milestones
+      .filter((m) => m.status === "ACHIEVED" && m.achievedAt)
+      .map((m) => ({ key: `step-${m.id}`, ymd: toAppYmd(m.achievedAt!), title: m.label, detail: "Step done", tone: "win" as const })),
+    ...program.stages
+      .filter((stage) => stage.startedAt)
+      .map((stage) => ({ key: `phase-${stage.id}`, ymd: toAppYmd(stage.startedAt!), title: `Started: ${stage.name}`, detail: null, tone: "mark" as const })),
+    ...exerciseBests(exerciseHistory, sinceYmd),
+    ...sendMarks,
+    ...distanceMarks,
+    ...painMarks,
+  ]
+    .filter((n) => n.ymd >= sinceYmd && n.ymd <= today)
+    .sort((a, b) => b.ymd.localeCompare(a.ymd))
+    .slice(0, NOTABLE_LIMIT);
+
+  return { phases, currentIndex, currentSteps, next, pain, limiters, readouts, week, notable };
+}
+
+const NOTABLE_LIMIT = 8;
+
+type HistorySet = { reps: number | null; seconds: number | null; weightLb: number | null };
+type ExerciseHistory = { name: string; sessions: Array<{ ymd: string; sets: HistorySet[] }> };
+
+async function loadExerciseHistory(exerciseIds: string[]) {
+  const byExercise = new Map<string, ExerciseHistory>();
+  if (exerciseIds.length === 0) return byExercise;
+  const rows = await prisma.sessionExercise.findMany({
+    where: { exerciseId: { in: exerciseIds } },
+    orderBy: { routineLog: { performedAt: "asc" } },
+    select: {
+      exerciseId: true,
+      exercise: { select: { name: true } },
+      routineLog: { select: { performedAt: true } },
+      sets: { orderBy: { setNumber: "asc" }, select: { reps: true, seconds: true, weightLb: true } },
+    },
+  });
+  for (const row of rows) {
+    if (row.sets.length === 0) continue;
+    const entry = byExercise.get(row.exerciseId) ?? { name: row.exercise.name, sessions: [] };
+    entry.sessions.push({ ymd: toAppYmd(row.routineLog.performedAt), sets: row.sets });
+    byExercise.set(row.exerciseId, entry);
+  }
+  return byExercise;
+}
+
+function formatSets(sets: HistorySet[]) {
+  const amount = (set: HistorySet) => (set.reps != null ? String(set.reps) : set.seconds != null ? `${set.seconds}s` : "");
+  const weights = new Set(sets.map((set) => set.weightLb ?? 0));
+  if (weights.size === 1) {
+    const weight = sets[0].weightLb;
+    const amounts = sets.map(amount).filter(Boolean).join(", ");
+    return weight ? `${weight} lb × ${amounts}` : amounts;
+  }
+  return sets.map((set) => `${set.weightLb ? set.weightLb : "BW"}×${amount(set)}`).join(", ");
+}
+
+// A best is measured against the exercise's whole history, never the program
+// window: a number only counts as new if it was never reached before.
+function exerciseBests(history: Map<string, ExerciseHistory>, sinceYmd: string): Notable[] {
+  const marks: Notable[] = [];
+  for (const [exerciseId, { name, sessions }] of history) {
+    const weighted = sessions.some((session) => session.sets.some((set) => (set.weightLb ?? 0) > 0));
+    const timed = !weighted && sessions.some((session) => session.sets.some((set) => set.seconds != null));
+    const top = (sets: HistorySet[]) =>
+      Math.max(0, ...sets.map((set) => (weighted ? set.weightLb ?? 0 : timed ? set.seconds ?? 0 : set.reps ?? 0)));
+    const unit = weighted ? " lb" : timed ? "s" : " reps";
+    let best = 0;
+    let from: number | null = null;
+    let lastYmd: string | null = null;
+    for (const session of sessions) {
+      const value = top(session.sets);
+      if (best > 0 && value > best && session.ymd >= sinceYmd) {
+        from ??= best;
+        lastYmd = session.ymd;
+      }
+      best = Math.max(best, value);
+    }
+    // One entry per exercise: where it stood coming in → where it stands now.
+    if (from != null && lastYmd) {
+      marks.push({ key: `best-${exerciseId}`, ymd: lastYmd, title: `${name} ${from} → ${best}${unit}`, detail: "New best", tone: "win" });
+    }
+  }
+  return marks;
+}
+
+async function loadHardestSendMarks(sinceYmd: string): Promise<Notable[]> {
+  const attempts = await prisma.climbAttempt.findMany({
+    orderBy: { sessionLog: { performedAt: "asc" } },
+    select: { grade: true, gradeSystem: true, outcome: true, sessionLog: { select: { performedAt: true } } },
+  });
+  const best = new Map<string, { rank: number; grade: string }>();
+  const gains = new Map<string, { from: string; to: string; ymd: string }>();
+  for (const attempt of attempts) {
+    if (!isSendOutcome(attempt.outcome)) continue;
+    const rank = gradeSort(attempt.grade, attempt.gradeSystem);
+    const prior = best.get(attempt.gradeSystem);
+    if (prior && rank <= prior.rank) continue;
+    const ymd = toAppYmd(attempt.sessionLog.performedAt);
+    if (prior && prior.rank > 0 && ymd >= sinceYmd) {
+      gains.set(attempt.gradeSystem, { from: gains.get(attempt.gradeSystem)?.from ?? prior.grade, to: attempt.grade, ymd });
+    }
+    best.set(attempt.gradeSystem, { rank, grade: attempt.grade });
+  }
+  return Array.from(gains, ([system, gain]) => ({
+    key: `send-${system}`,
+    ymd: gain.ymd,
+    title: `Hardest send ${gain.from} → ${gain.to}`,
+    detail: "New best",
+    tone: "win" as const,
+  }));
+}
+
+const miles = (value: number) => `${Math.round(value * 10) / 10}`;
+
+async function loadDistanceMarks(sinceYmd: string): Promise<Notable[]> {
+  const logs = await prisma.routineLog.findMany({
+    where: { distanceMi: { gt: 0 }, OR: [{ routineId: "endurance-synthetic" }, { routine: { kind: "CARDIO" } }] },
+    orderBy: { performedAt: "asc" },
+    select: { performedAt: true, distanceMi: true, activityType: { select: { name: true } }, routine: { select: { name: true } } },
+  });
+  const rows = logs.map((log) => ({ ymd: toAppYmd(log.performedAt), mi: log.distanceMi ?? 0, name: log.activityType?.name ?? log.routine.name }));
+  const marks: Notable[] = [];
+
+  const longest = new Map<string, number>();
+  const gains = new Map<string, { from: number; ymd: string }>();
+  for (const row of rows) {
+    const prior = longest.get(row.name) ?? 0;
+    if (row.mi <= prior) continue;
+    if (prior > 0 && row.ymd >= sinceYmd) gains.set(row.name, { from: gains.get(row.name)?.from ?? prior, ymd: row.ymd });
+    longest.set(row.name, row.mi);
+  }
+  for (const [name, gain] of gains) {
+    marks.push({ key: `longest-${name}`, ymd: gain.ymd, title: `Longest ${name.toLowerCase()} ${miles(gain.from)} → ${miles(longest.get(name)!)} mi`, detail: "New best", tone: "win" });
+  }
+
+  const byWeek = new Map<string, number>();
+  for (const row of rows) byWeek.set(mondayOfYmd(row.ymd), (byWeek.get(mondayOfYmd(row.ymd)) ?? 0) + row.mi);
+  const thisWeek = mondayOfYmd(todayAppYmd());
+  let bestWeek = 0;
+  let weekGain = null as { from: number; monday: string } | null;
+  for (const [monday, total] of Array.from(byWeek).sort((a, b) => a[0].localeCompare(b[0]))) {
+    // The week in progress can still grow, so it is only compared once it ends.
+    if (monday === thisWeek) continue;
+    if (bestWeek > 0 && total > bestWeek && addDaysYmd(monday, 6) >= sinceYmd) weekGain = { from: weekGain?.from ?? bestWeek, monday };
+    bestWeek = Math.max(bestWeek, total);
+  }
+  if (weekGain) {
+    marks.push({ key: "biggest-week", ymd: addDaysYmd(weekGain.monday, 6), title: `Biggest week ${miles(weekGain.from)} → ${miles(bestWeek)} mi`, detail: `Week of ${formatShort(weekGain.monday)}`, tone: "win" });
+  }
+  return marks;
+}
+
+const PAIN_LOW_LOOKBACK_DAYS = 30;
+const PAIN_LOW_MIN_READINGS = 7;
+
+// A low only counts when the month before it never got that low, so an
+// ordinary good day inside a good stretch stays out of the timeline.
+async function loadPainLowMarks(injuryId: string, sinceYmd: string): Promise<Notable[]> {
+  const injury = await prisma.activeInjury.findFirst({
+    where: { id: injuryId },
+    select: { name: true, zones: { select: { zoneId: true } } },
+  });
+  if (!injury) return [];
+  const byDay = await dailyMaxPain(injury.zones.map((z) => z.zoneId), "2000-01-01");
+  const days = Array.from(byDay, ([ymd, level]) => ({ ymd, level })).sort((a, b) => a.ymd.localeCompare(b.ymd));
+  for (let i = days.length - 1; i >= 0 && days[i].ymd >= sinceYmd; i -= 1) {
+    const { ymd, level } = days[i];
+    const windowStart = addDaysYmd(ymd, -PAIN_LOW_LOOKBACK_DAYS);
+    const before = days.slice(0, i).filter((d) => d.ymd >= windowStart);
+    if (before.length < PAIN_LOW_MIN_READINGS || before.some((d) => d.level <= level)) continue;
+    const previous = days.slice(0, i).findLast((d) => d.level <= level);
+    return [{
+      key: `pain-low-${injuryId}`,
+      ymd,
+      title: `${injury.name} down to ${level}`,
+      detail: previous ? `First ${level} or lower since ${formatShort(previous.ymd)}` : "Lowest reading logged",
+      tone: "win",
+    }];
+  }
+  return [];
+}
+
+async function loadRoutineEvidence(
+  steps: Array<{ id: string; scopeKind: string; scopeRef: string | null }>,
+  phaseStartYmd: string | null,
+) {
+  const evidence = new Map<string, string>();
+  const routineSteps = steps.filter((step) => step.scopeKind === "ROUTINE" && step.scopeRef);
+  if (routineSteps.length === 0) return evidence;
+  const logs = await prisma.routineLog.findMany({
+    where: { routineId: { in: routineSteps.map((step) => step.scopeRef!) } },
+    orderBy: { performedAt: "asc" },
+    select: { routineId: true, performedAt: true },
+  });
+  for (const step of routineSteps) {
+    const ymds = logs.filter((log) => log.routineId === step.scopeRef).map((log) => toAppYmd(log.performedAt));
+    const last = ymds.at(-1);
+    if (!last) {
+      evidence.set(step.id, "Not logged yet");
+      continue;
+    }
+    const inPhase = phaseStartYmd ? ymds.filter((ymd) => ymd >= phaseStartYmd).length : null;
+    const count = inPhase == null ? "" : `${inPhase} session${inPhase === 1 ? "" : "s"} this phase · `;
+    evidence.set(step.id, `${count}last ${formatShort(last)}`);
+  }
+  return evidence;
 }
 
 async function loadPainSignal(

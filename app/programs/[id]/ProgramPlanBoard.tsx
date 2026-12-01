@@ -28,7 +28,7 @@ const PHASE_END_LABEL: Record<PlanBoardItem["phaseEnd"], string> = {
   DROP: "Stop it",
 };
 
-export default function ProgramPlanBoard({ programId, board }: { programId: string; board: PlanBoard }) {
+export default function ProgramPlanBoard({ programId, board, embedded = false }: { programId: string; board: PlanBoard; embedded?: boolean }) {
   const [selected, setSelected] = useState<{ itemId: string; week: number } | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +43,94 @@ export default function ProgramPlanBoard({ programId, board }: { programId: stri
     });
   };
 
+  const renderGroup = (group: PlanBoardGroup) => (
+    <section key={group.key} style={groupSection}>
+      <div style={groupHead}>
+        <h2 style={groupTitle}>{group.title}</h2>
+        <div style={optionRow}>
+          {group.routineId && group.items.length === 0 ? (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => {
+                if (window.confirm(`Remove ${group.title} from this program? The routine and its logs stay.`)) {
+                  run(() => unlinkProgramRoutine(programId, group.routineId!));
+                }
+              }}
+              style={{ ...pillButtonStyle, color: "rgba(255,255,255,0.6)" }}
+            >
+              Remove
+            </button>
+          ) : null}
+          {group.candidates.length || group.routineId ? (
+            <button type="button" onClick={() => setAdding(adding === group.key ? null : group.key)} style={pillButtonStyle} aria-expanded={adding === group.key}>
+              {adding === group.key ? "Done" : addLabel(group)}
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {adding === group.key ? (
+        <AddPanel programId={programId} group={group} library={board.library} pending={pending} run={run} />
+      ) : null}
+
+      {group.items.length === 0 && adding !== group.key ? <p style={muted}>{emptyCopy(group)}</p> : null}
+
+      {group.items.map((item) => (
+        <PlanItemCard
+          key={item.id}
+          item={item}
+          selectedWeek={selected?.itemId === item.id ? selected.week : null}
+          onSelect={(week) => setSelected(week == null ? null : { itemId: item.id, week })}
+          pending={pending}
+          run={run}
+        />
+      ))}
+    </section>
+  );
+
+  const linkRoutine = board.linkableRoutines.length ? (
+    <form
+      style={linkForm}
+      onSubmit={(e) => {
+        e.preventDefault();
+        const routineId = new FormData(e.currentTarget).get("routineId");
+        if (typeof routineId === "string" && routineId) run(() => linkProgramRoutine(programId, routineId));
+      }}
+    >
+      <Field label="Train a routine in this program" hint="Its exercises become plannable here.">
+        <select name="routineId" defaultValue="" style={inputStyle}>
+          <option value="" disabled>Choose a routine</option>
+          {board.linkableRoutines.map((routine) => <option key={routine.id} value={routine.id}>{routine.name}</option>)}
+        </select>
+      </Field>
+      <button type="submit" disabled={pending} style={pillButtonStyle}>Add routine</button>
+    </form>
+  ) : null;
+
+  if (embedded) {
+    const planned = board.groups.filter((group) => group.items.length > 0);
+    const unplanned = board.groups.filter((group) => group.items.length === 0);
+    return (
+      <div style={stack}>
+        {error ? <div role="alert" style={errorBox}>{error}</div> : null}
+        {planned.map(renderGroup)}
+        <details style={addDisclosure}>
+          <summary style={addSummary}>
+            <strong>{planned.length ? "Add to the plan" : "Nothing planned week by week yet"}</strong>
+            <span style={muted}>
+              {planned.length ? "Another exercise, run, sport or routine" : "Plan only what you want to push. Tap to pick an exercise, run or sport."}
+            </span>
+          </summary>
+          <div style={{ ...stack, paddingTop: 10 }}>
+            {unplanned.map(renderGroup)}
+            {linkRoutine}
+          </div>
+        </details>
+      </div>
+    );
+  }
+
   return (
     <div style={stack}>
       <p style={introText}>
@@ -51,70 +139,8 @@ export default function ProgramPlanBoard({ programId, board }: { programId: stri
 
       {error ? <div role="alert" style={errorBox}>{error}</div> : null}
 
-      {board.groups.map((group) => (
-        <section key={group.key} style={groupSection}>
-          <div style={groupHead}>
-            <h2 style={groupTitle}>{group.title}</h2>
-            <div style={optionRow}>
-              {group.routineId && group.items.length === 0 ? (
-                <button
-                  type="button"
-                  disabled={pending}
-                  onClick={() => {
-                    if (window.confirm(`Remove ${group.title} from this program? The routine and its logs stay.`)) {
-                      run(() => unlinkProgramRoutine(programId, group.routineId!));
-                    }
-                  }}
-                  style={{ ...pillButtonStyle, color: "rgba(255,255,255,0.6)" }}
-                >
-                  Remove
-                </button>
-              ) : null}
-              {group.candidates.length || group.routineId ? (
-                <button type="button" onClick={() => setAdding(adding === group.key ? null : group.key)} style={pillButtonStyle} aria-expanded={adding === group.key}>
-                  {adding === group.key ? "Done" : addLabel(group)}
-                </button>
-              ) : null}
-            </div>
-          </div>
-
-          {adding === group.key ? (
-            <AddPanel programId={programId} group={group} library={board.library} pending={pending} run={run} />
-          ) : null}
-
-          {group.items.length === 0 && adding !== group.key ? <p style={muted}>{emptyCopy(group)}</p> : null}
-
-          {group.items.map((item) => (
-            <PlanItemCard
-              key={item.id}
-              item={item}
-              selectedWeek={selected?.itemId === item.id ? selected.week : null}
-              onSelect={(week) => setSelected(week == null ? null : { itemId: item.id, week })}
-              pending={pending}
-              run={run}
-            />
-          ))}
-        </section>
-      ))}
-
-      {board.linkableRoutines.length ? (
-        <form
-          style={linkForm}
-          onSubmit={(e) => {
-            e.preventDefault();
-            const routineId = new FormData(e.currentTarget).get("routineId");
-            if (typeof routineId === "string" && routineId) run(() => linkProgramRoutine(programId, routineId));
-          }}
-        >
-          <Field label="Train a routine in this program" hint="Its exercises become plannable here.">
-            <select name="routineId" defaultValue="" style={inputStyle}>
-              <option value="" disabled>Choose a routine</option>
-              {board.linkableRoutines.map((routine) => <option key={routine.id} value={routine.id}>{routine.name}</option>)}
-            </select>
-          </Field>
-          <button type="submit" disabled={pending} style={pillButtonStyle}>Add routine</button>
-        </form>
-      ) : null}
+      {board.groups.map(renderGroup)}
+      {linkRoutine}
     </div>
   );
 }
@@ -551,6 +577,8 @@ function cellStyle(cell: PlanCell, isSelected: boolean): React.CSSProperties {
   };
 }
 
+const addDisclosure: React.CSSProperties = { padding: "2px 12px 10px", borderRadius: 10, border: "1px dashed rgba(255,255,255,0.16)" };
+const addSummary: React.CSSProperties = { minHeight: 52, display: "grid", gap: 2, alignContent: "center", cursor: "pointer", fontSize: 14 };
 const stack: React.CSSProperties = { display: "grid", gap: 18, minWidth: 0 };
 const introText: React.CSSProperties = { margin: 0, padding: "4px 2px", fontSize: 13, lineHeight: 1.5, color: "rgba(255,255,255,0.68)", maxWidth: 640 };
 const errorBox: React.CSSProperties = { padding: "10px 12px", borderRadius: 10, border: "1px solid rgba(255,120,100,0.5)", background: "rgba(255,120,100,0.1)", fontSize: 13 };
