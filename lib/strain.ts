@@ -147,8 +147,8 @@ export const ACTIVITY_MUSCLE_MAP: Record<string, string[]> = {
   surfing: ["lats", "shoulders", "upper-back", "triceps", "abs", "obliques"],
   bodysurfing: ["lats", "shoulders", "calves", "glutes", "abs"],
   wakesurfing: ["quads", "glutes", "calves", "abs", "obliques", "hip-flexors", "lats"],
-  snowboarding: ["quads", "glutes", "calves", "abs", "obliques", "hip-flexors"],
-  skiing: ["quads", "glutes", "calves", "abs", "hip-flexors", "adductors"],
+  snowboarding: ["quads", "glutes", "hamstrings", "calves", "abs", "obliques", "hip-flexors"],
+  skiing: ["quads", "glutes", "hamstrings", "calves", "abs", "hip-flexors", "adductors"],
   skateboarding: ["quads", "calves", "glutes", "abs"],
   // Continuous single-leg balance: the ankle stabilizers and the hip abductors
   // do the work, not the prime movers.

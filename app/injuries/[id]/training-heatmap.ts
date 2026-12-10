@@ -31,7 +31,7 @@ export type HeatmapDomain = "strength" | "cardio" | "mobility" | "sport";
 // Walking is intentionally excluded everywhere — it's recovery-tier movement
 // and shouldn't show up as "training load" on an injury page.
 const MUSCLE_TO_SPORT_SLUGS: Record<string, string[]> = {
-  hamstrings:    ["running", "hiking", "biking", "rowing", "climbing"],
+  hamstrings:    ["running", "hiking", "biking", "rowing", "climbing", "snowboarding", "skiing"],
   quads:         ["running", "hiking", "biking", "climbing", "board-sports"],
   glutes:        ["running", "hiking", "biking", "climbing"],
   calves:        ["running", "hiking", "biking", "climbing", "board-sports"],

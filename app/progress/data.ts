@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { aggregateExerciseSessionRow, countGoalMetWeeks, descendantGroupIds, fillWeeklySeries, hasSessionLikeKinds, hasWorkoutKinds, incrementWeekMap, isCardioOnlyKinds, lastOrNull, performedAtWhere, weeksWithActivity, ytdSessions, type ProgressRange, type SeriesPoint } from "@/lib/progress-v2";
 import { routineWithFrequencyTarget } from "@/lib/routine-frequency";
 import { formatRoutineSubtype, normalizeRoutineKind } from "@/lib/routines";
+import { getSyntheticSportRoutineId } from "@/lib/synthetic-sport-routines";
 
 export type RoutineLogWithRelations = Awaited<ReturnType<typeof getRoutineLogs>>[number];
 
@@ -626,7 +627,13 @@ export async function resolveGroupTarget(slug: string, range: ProgressRange) {
     .filter((detail) => detail.templateId && sessionTemplateAssignments.some((assignment) => assignment.templateId === detail.templateId))
     .map((detail) => detail.routineId);
   const routineIds = Array.from(
-    new Set([...routineAssignments.map((item) => item.routineId), ...inferredRoutineIds, ...templateRoutineIds, ...guidedRoutineIds])
+    new Set([
+      ...routineAssignments.map((item) => item.routineId),
+      ...inferredRoutineIds,
+      ...templateRoutineIds,
+      ...guidedRoutineIds,
+      ...[...relevantSlugs].map(getSyntheticSportRoutineId),
+    ])
   );
   const exerciseIds = Array.from(new Set([...exerciseAssignments.map((item) => item.exerciseId), ...inferredExerciseIds]));
   const logs =

@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { getRoutineLogs, type RoutineLogWithRelations } from "./data";
 import { isSportGroup, sportGroupTargetHref } from "./sports";
 import { sessionLoad } from "@/lib/strain";
+import { sportSlugFromRoutineId } from "@/lib/synthetic-sport-routines";
 import {
   bodyPartLabel,
   bodyPartsToZoneGroups,
@@ -242,6 +243,13 @@ function buildDescendantIdsByGroupId(groups: GroupRow[]) {
   return descendantsByGroupId;
 }
 
+// Synthetic sport routines carry no metadata tags; the sport slug in the id
+// is the group slug, so a quick-logged session credits its sport.
+function syntheticSportGroupIds(routineId: string, groupIdBySlug: Map<string, string>) {
+  const slug = sportSlugFromRoutineId(routineId);
+  return slug ? groupIdsFromSlugs([slug], groupIdBySlug) : [];
+}
+
 function collectLogGroupIds(log: RoutineLogWithRelations, groupIdBySlug: Map<string, string>) {
   const groupIds = new Set<string>();
 
@@ -265,6 +273,7 @@ function collectLogGroupIds(log: RoutineLogWithRelations, groupIdBySlug: Map<str
   appendSet(groupIds, routineGroupIds);
   appendSet(groupIds, subtypeGroupIds);
   appendSet(groupIds, templateGroupIds);
+  appendSet(groupIds, syntheticSportGroupIds(log.routineId, groupIdBySlug));
 
   if (log.routine.kind === "GUIDED") {
     const guidedGroupIds = new Set<string>();
@@ -316,6 +325,7 @@ function relevantPartsForLog(params: {
   const routineGroupIds = new Set<string>([
     ...log.routine.metadataGroups.map((entry) => entry.group.id),
     ...groupIdsFromSlugs(inferRoutineMetadataSlugs(log.routine.subtype), groupIdBySlug),
+    ...syntheticSportGroupIds(log.routineId, groupIdBySlug),
   ]);
 
   if (log.routine.sessionDetails?.template) {
