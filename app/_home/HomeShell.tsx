@@ -122,7 +122,7 @@ export default function HomeShell({
       {showCols ? (
         <div className="homeCols">
           <div className="homeCol">
-            {noRecentSessions ? null : <DomainSparklines series={data.domainSeries} />}
+            {noRecentSessions ? null : <DomainSparklines initial={data.domainVolume} />}
           </div>
           <div className="homeCol homeMovementPatterns">
             {showMovement ? <MovementPatternsCard data={data.movementPatterns} /> : null}

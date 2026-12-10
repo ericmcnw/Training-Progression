@@ -21,7 +21,8 @@ import ActivityHeader from "@/app/activities/_shared/ActivityHeader";
 import ActivityGoalsSection from "@/app/progress/details/ActivityGoalsSection";
 import { getDomainGoals, frequencyChipFor } from "@/lib/activity-goals";
 import { buildSessionsChartData } from "@/lib/activities/sessions-chart";
-import { CHART_RANGE_KEYS, CHART_RANGE_LABEL, resolveChartRange } from "@/lib/activities/chart-range";
+import { resolveChartRange } from "@/lib/activities/chart-range";
+import ChartRangePills from "@/app/activities/_shared/ChartRangePills";
 
 export const dynamic = "force-dynamic";
 
@@ -32,10 +33,6 @@ const ACCENT = domainColor("lifestyle");
 const ACCENT_BG = "rgba(251,191,36,0.08)";
 const ACCENT_BORDER = "rgba(251,191,36,0.28)";
 const ACCENT_TEXT = "rgba(253,224,71,0.95)";
-
-const PILL_SELECT_BG = "rgba(120,190,255,0.15)";
-const PILL_SELECT_BORDER = "rgba(120,190,255,0.45)";
-const PILL_SELECT_TEXT = "rgba(191,219,254,0.98)";
 
 const STRIP_DAYS = 84;
 const RECENT_DEFAULT = 10;
@@ -209,18 +206,7 @@ export default async function LifestyleWorldPage(props: {
       />
 
       {/* Per-chart range pill — only this chart responds. */}
-      <div style={chartPillRowStyle}>
-        <span style={chartPillLabelStyle}>Chart range</span>
-        {CHART_RANGE_KEYS.map((w) => (
-          <Link
-            key={w}
-            href={buildHref(searchParams, { chart: w === "12w" ? undefined : w })}
-            style={chartRange === w ? pillSelectStyle : pillStyle}
-          >
-            {CHART_RANGE_LABEL[w]}
-          </Link>
-        ))}
-      </div>
+      <ChartRangePills current={chartRange} hrefFor={(w) => buildHref(searchParams, { chart: w === "12w" ? undefined : w })} />
 
       {chartHasData ? (
         <WeeklyBarChartWithSessions
@@ -444,43 +430,6 @@ const pulseValueStyle: React.CSSProperties = {
   fontSize: 18,
   fontWeight: 900,
   lineHeight: 1,
-};
-
-const chartPillRowStyle: React.CSSProperties = {
-  display: "flex",
-  gap: 6,
-  alignItems: "center",
-  flexWrap: "wrap",
-};
-
-const chartPillLabelStyle: React.CSSProperties = {
-  fontSize: 10,
-  fontWeight: 900,
-  letterSpacing: 0.5,
-  opacity: 0.55,
-  textTransform: "uppercase",
-  marginRight: 4,
-};
-
-const pillStyle: React.CSSProperties = {
-  padding: "5px 10px",
-  borderRadius: 999,
-  borderWidth: 1,
-  borderStyle: "solid",
-  borderColor: "rgba(255,255,255,0.12)",
-  background: "rgba(255,255,255,0.04)",
-  color: "inherit",
-  fontSize: 12,
-  fontWeight: 800,
-  textDecoration: "none",
-  whiteSpace: "nowrap",
-};
-
-const pillSelectStyle: React.CSSProperties = {
-  ...pillStyle,
-  background: PILL_SELECT_BG,
-  borderColor: PILL_SELECT_BORDER,
-  color: PILL_SELECT_TEXT,
 };
 
 const habitRowStyle: React.CSSProperties = {

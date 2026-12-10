@@ -40,7 +40,8 @@ import { buildSessionsChartData } from "@/lib/activities/sessions-chart";
 import { formatRoutineSubtype } from "@/lib/routines";
 import { SPORT_LOG_CONFIG } from "@/app/routines/sportLogConfig";
 import { fuzzyDuplicateKey } from "@/lib/activity-spots";
-import { CHART_RANGE_KEYS, CHART_RANGE_LABEL, resolveChartRange } from "@/lib/activities/chart-range";
+import { resolveChartRange } from "@/lib/activities/chart-range";
+import ChartRangePills from "@/app/activities/_shared/ChartRangePills";
 
 export const dynamic = "force-dynamic";
 
@@ -226,18 +227,7 @@ export default async function SportWorldPage(props: {
       {/* ── Chart + its range pill ────────────────────────────────── */}
       {chartHasData ? (
         <>
-          <div style={chartPillRowStyle}>
-            <span style={chartPillLabelStyle}>Chart range</span>
-            {CHART_RANGE_KEYS.map((w) => (
-              <Link
-                key={w}
-                href={buildHref(params.slug, searchParams, { chart: w === "12w" ? undefined : w })}
-                style={chartRange === w ? pillSelectStyle : pillStyle}
-              >
-                {CHART_RANGE_LABEL[w]}
-              </Link>
-            ))}
-          </div>
+          <ChartRangePills current={chartRange} hrefFor={(w) => buildHref(params.slug, searchParams, { chart: w === "12w" ? undefined : w })} />
           <WeeklyEffortChart
             title={`${title} Sessions per Week — ${chartRangeTitle}`}
             weekLabels={chartData.weekLabels}
@@ -444,43 +434,6 @@ const pulseValueStyle: React.CSSProperties = {
   fontSize: 18,
   fontWeight: 900,
   lineHeight: 1,
-};
-
-const chartPillRowStyle: React.CSSProperties = {
-  display: "flex",
-  gap: 6,
-  alignItems: "center",
-  flexWrap: "wrap",
-};
-
-const chartPillLabelStyle: React.CSSProperties = {
-  fontSize: 10,
-  fontWeight: 900,
-  letterSpacing: 0.5,
-  opacity: 0.55,
-  textTransform: "uppercase",
-  marginRight: 4,
-};
-
-const pillStyle: React.CSSProperties = {
-  padding: "5px 10px",
-  borderRadius: 999,
-  borderWidth: 1,
-  borderStyle: "solid",
-  borderColor: "rgba(255,255,255,0.12)",
-  background: "rgba(255,255,255,0.04)",
-  color: "inherit",
-  fontSize: 12,
-  fontWeight: 800,
-  textDecoration: "none",
-  whiteSpace: "nowrap",
-};
-
-const pillSelectStyle: React.CSSProperties = {
-  ...pillStyle,
-  background: "rgba(120,190,255,0.15)",
-  borderColor: "rgba(120,190,255,0.45)",
-  color: "rgba(191,219,254,0.98)",
 };
 
 const spotChipStyle: React.CSSProperties = {

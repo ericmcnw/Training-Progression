@@ -37,6 +37,7 @@ import {
   type WeatherSnapshot,
 } from "@/lib/weather";
 import { getMovementPatternData } from "./movement-patterns";
+import { buildDomainVolumeSeries, defaultDomainVolumePeriods } from "./domain-volume";
 import type {
   DayTodo,
   DomainSeries,
@@ -997,6 +998,11 @@ export async function getHomeData(): Promise<HomeData> {
     legacyGlanceDays,
     habitRows,
     domainSeries,
+    domainVolume: {
+      range: "12w",
+      bucket: "week",
+      series: buildDomainVolumeSeries(allLogs, defaultDomainVolumePeriods(currentWeekStart), currentWeekStart),
+    },
     movementPatterns,
     quickPickRoutines,
     scheduleActivityTypes,

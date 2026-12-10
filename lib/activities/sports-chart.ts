@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { fillWeeklySeries, incrementWeekMap, weekKey } from "@/lib/progress-v2";
+import { fillWeeks, incrementWeekMap, weekKey } from "@/lib/progress-v2";
 import {
   activitiesByFamily,
   getActivityEntry,
@@ -12,7 +12,7 @@ import { toAppYmd } from "@/lib/dates";
 import { sportSlugFromRoutineId } from "@/lib/synthetic-sport-routines";
 import { sessionLoad } from "@/lib/strain";
 
-// 12-week sports chart + per-sport rollup. Mirrors the endurance
+// Weekly sports chart + per-sport rollup over a chosen number of weeks. Mirrors the endurance
 // builder's shape so the rest of the dashboard code uses one chart
 // component for both. Sports log durations primarily (no distance for
 // most), so the chart's unit is "sessions" — one bar segment per
@@ -21,7 +21,7 @@ import { sessionLoad } from "@/lib/strain";
 export type SportsChartData = {
   weekLabels: string[];
   series: StackedBarSeries[];
-  /** Per-sport totals over the 12w window, sorted by session count desc. */
+  /** Per-sport totals over the chart window, sorted by session count desc. */
   perSport: Array<{
     entry: ActivityRegistryEntry;
     sessions: number;
@@ -57,8 +57,9 @@ const FALLBACK_COLORS = [
   "rgba(74,222,128,0.9)",
 ];
 
-export async function loadSportsChartData(now = new Date()): Promise<SportsChartData> {
-  const cutoff = new Date(now.getTime() - 12 * 7 * 24 * 60 * 60 * 1000);
+export async function loadSportsChartData(weeks = 12, now = new Date()): Promise<SportsChartData> {
+  const cutoff = new Date(getWeekBoundsSunday(now).start);
+  cutoff.setDate(cutoff.getDate() - (weeks - 1) * 7);
 
   // Resolve the two routine populations this chart reads from:
   //   1. LEGACY: routines tagged with a sports-family metadata group
@@ -118,10 +119,10 @@ export async function loadSportsChartData(now = new Date()): Promise<SportsChart
 
   if (logs.length === 0) {
     return {
-      weekLabels: fillWeeklySeries(new Map(), "12w", now).map((p) => p.label),
+      weekLabels: fillWeeks(new Map(), weeks, now).map((p) => p.label),
       series: [],
       perSport: [],
-      sessionsByWeek: Array.from({ length: 12 }, () => [] as WeekSession[]),
+      sessionsByWeek: Array.from({ length: weeks }, () => [] as WeekSession[]),
     };
   }
 
@@ -129,7 +130,7 @@ export async function loadSportsChartData(now = new Date()): Promise<SportsChart
   // index for the sessions panel. Mirrors the endurance chart helper.
   const weekKeys: string[] = [];
   const cursor = getWeekBoundsSunday(now).start;
-  for (let i = 11; i >= 0; i -= 1) {
+  for (let i = weeks - 1; i >= 0; i -= 1) {
     const date = new Date(cursor);
     date.setDate(date.getDate() - i * 7);
     weekKeys.push(toAppYmd(date));
@@ -219,7 +220,7 @@ export async function loadSportsChartData(now = new Date()): Promise<SportsChart
     }
   }
 
-  const weekLabels = fillWeeklySeries(new Map(), "12w", now).map((p) => p.label);
+  const weekLabels = fillWeeks(new Map(), weeks, now).map((p) => p.label);
 
   let fallbackIdx = 0;
   const series: StackedBarSeries[] = Array.from(weeklySessionsPerSport.entries())
@@ -238,8 +239,8 @@ export async function loadSportsChartData(now = new Date()): Promise<SportsChart
       return {
         label: e.label,
         color,
-        weeklyValues: fillWeeklySeries(e.weekMap, "12w", now).map((p) => p.value),
-        weeklyMinutes: fillWeeklySeries(weeklyMinutesPerSport.get(e.label) ?? new Map(), "12w", now).map((p) => p.value),
+        weeklyValues: fillWeeks(e.weekMap, weeks, now).map((p) => p.value),
+        weeklyMinutes: fillWeeks(weeklyMinutesPerSport.get(e.label) ?? new Map(), weeks, now).map((p) => p.value),
       };
     });
 

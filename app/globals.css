@@ -263,6 +263,17 @@ button:hover{
   box-shadow: none !important;
 }
 
+/* Range pills rendered as buttons must look like the Link pills beside them:
+   keep their own padding and radius instead of the global 44px block. */
+.chartRangePill {
+  min-height: 0 !important;
+  cursor: pointer;
+}
+.chartRangePill:hover,
+.chartRangePill:focus-visible {
+  box-shadow: none !important;
+}
+
 /* Ladder rung tick targets. The 44px tap height from the global `button` rule
    is wanted here, but its chrome is not — the visible control is the small
    circle drawn inside, not a filled pill. Same reset family as .pyramidCell. */

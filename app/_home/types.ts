@@ -201,6 +201,8 @@ export type HomeData = {
   legacyGlanceDays: LegacyGlanceDay[]; // ~12 weeks of days for the scrollable WaG
   habitRows: HabitRow[];
   domainSeries: DomainSeries[];
+  /** The Domain volume card's series; its range control refetches this. */
+  domainVolume: import("./domain-volume").DomainVolume;
   movementPatterns: import("./movement-patterns").MovementPatternData;
   quickPickRoutines: QuickPickRoutine[];
   /** Last-7-days totals shown in a compact strip at the top of the dashboard. */

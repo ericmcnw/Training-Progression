@@ -75,7 +75,8 @@ import TrainingTagsPanel from "./TrainingTagsPanel";
 import GradePyramid, { type PyramidColumnRow } from "./GradePyramid";
 import TickList from "./TickList";
 import { startOfWeekMonday } from "@/lib/week";
-import { CHART_RANGE_KEYS, CHART_RANGE_LABEL, resolveChartRange } from "@/lib/activities/chart-range";
+import { resolveChartRange } from "@/lib/activities/chart-range";
+import ChartRangePills from "@/app/activities/_shared/ChartRangePills";
 
 export const dynamic = "force-dynamic";
 
@@ -796,18 +797,7 @@ export default async function ClimbingHubPage(props: {
       </SectionCard>
 
       {/* ── Chart range — applies to both weekly charts below ──────── */}
-      <div style={chartPillRowStyle}>
-        <span style={chartPillLabelStyle}>Chart range</span>
-        {CHART_RANGE_KEYS.map((w) => (
-          <Link
-            key={w}
-            href={buildHref(searchParams, { chart: w === "12w" ? undefined : w })}
-            style={chartRange === w ? pillSelectStyle : pillStyle}
-          >
-            {CHART_RANGE_LABEL[w]}
-          </Link>
-        ))}
-      </div>
+      <ChartRangePills current={chartRange} hrefFor={(w) => buildHref(searchParams, { chart: w === "12w" ? undefined : w })} />
 
       {/* Chart 1 — climbing sessions. Hue = discipline (boulder orange,
           sport lead red, top rope sky), shade = venue (indoor light,

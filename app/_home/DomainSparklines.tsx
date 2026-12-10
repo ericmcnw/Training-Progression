@@ -1,6 +1,6 @@
 "use client";
 
-// DomainSparklines — one row per active domain, 8-week mini bar chart.
+// DomainSparklines — one row per active domain, mini bar chart over the chosen range.
 //
 // Layout:
 //   • Shared week-range axis at the top of the card (e.g. "5/4–5/10"), each
@@ -9,7 +9,7 @@
 //     logs sorted by date.
 //   • Tap a log row → small floating popover with log details + view link.
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState, useTransition, type CSSProperties } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { DomainSeries, DomainTone, DomainWeek } from "./types";
@@ -18,8 +18,12 @@ import { domainAccent } from "./client-utils";
 import Popover from "./Popover";
 import { getHomeLogReport, type LogReport } from "./log-detail-action";
 import WeatherBadge from "@/app/components/WeatherBadge";
+import ChartRangePills from "@/app/activities/_shared/ChartRangePills";
+import type { ChartRangeKey } from "@/lib/activities/chart-range";
+import type { DomainVolume } from "./domain-volume";
+import { getDomainVolume } from "./domain-volume-action";
 
-type Props = { series: DomainSeries[] };
+type Props = { initial: DomainVolume };
 
 type OpenSelection = { domain: DomainTone; weekStartYmd: string } | null;
 
@@ -37,30 +41,48 @@ export type HomeLogRef = {
 
 export type OpenLog = { log: HomeLogRef; accent: string; label: string } | null;
 
-export default function DomainSparklines({ series }: Props) {
+export default function DomainSparklines({ initial }: Props) {
+  const [volume, setVolume] = useState<DomainVolume>(initial);
   const [open, setOpen] = useState<OpenSelection>(null);
   const [openLog, setOpenLog] = useState<OpenLog>(null);
+  const [pending, startTransition] = useTransition();
+  const { series, bucket } = volume;
+  const isMonthly = bucket === "month";
+
+  function selectRange(range: ChartRangeKey) {
+    if (range === volume.range) return;
+    startTransition(async () => {
+      const next = await getDomainVolume(range);
+      setOpen(null);
+      setVolume(next);
+    });
+  }
+
+  const header = (
+    <>
+      <header style={cardHeader}>
+        <span style={cardTitle}>Domain volume</span>
+        <span style={cardHint}>{isMonthly ? "sessions per month" : "sessions per week"}</span>
+      </header>
+      <ChartRangePills current={volume.range} label="Range" onSelect={selectRange} pending={pending} />
+    </>
+  );
 
   if (series.length === 0) {
     return (
       <section style={cardSurface}>
-        <header style={cardHeader}>
-          <span style={cardTitle}>Domain volume</span>
-        </header>
-        <div style={emptyState}>No sessions logged in the last 8 weeks.</div>
+        {header}
+        <div style={emptyState}>No sessions logged in this range.</div>
       </section>
     );
   }
 
-  // All domain rows share the same 8 week starts.
+  // All domain rows share the same period starts.
   const weekStarts = series[0]?.weeks.map((w) => ({ start: w.weekStartYmd, end: w.weekEndYmd })) ?? [];
 
   return (
-    <section style={cardSurface}>
-      <header style={cardHeader}>
-        <span style={cardTitle}>Domain volume</span>
-        <span style={cardHint}>last 8 weeks</span>
-      </header>
+    <section style={{ ...cardSurface, opacity: pending ? 0.7 : 1, transition: "opacity 120ms ease" }}>
+      {header}
 
       {/* Shared week-range axis — sits above the first domain row so every
           row reads against the same labels. Uses the same 3-column grid as
@@ -73,7 +95,7 @@ export default function DomainSparklines({ series }: Props) {
           <div style={axisYGutter} aria-hidden />
           <div style={weekLabelStrip}>
             {weekStarts.map((w, i) => {
-              const startLabel = monthDay(w.start);
+              const startLabel = isMonthly ? monthName(w.start) : monthDay(w.start);
               const endLabel = monthDay(w.end);
               return (
                 <span
@@ -82,10 +104,7 @@ export default function DomainSparklines({ series }: Props) {
                   style={{ ...weekLabelText, ...(i === weekStarts.length - 1 ? weekLabelTextCurrent : null) }}
                 >
                   {startLabel}
-                  {/* Hide the "–end" half on narrow viewports so the labels
-                      don't collide. Start date alone is enough to read the
-                      8-week timeline at a glance. */}
-                  <span className="weekLabelEnd">–{endLabel}</span>
+                  {isMonthly ? null : <span className="weekLabelEnd">–{endLabel}</span>}
                 </span>
               );
             })}
@@ -135,7 +154,7 @@ export default function DomainSparklines({ series }: Props) {
                             )
                           }
                           className="homeV2DomainBar"
-                          aria-label={`${row.label}: ${week.count} sessions · week of ${week.weekStartYmd}`}
+                          aria-label={`${row.label}: ${week.count} sessions · ${isMonthly ? monthName(week.weekStartYmd) : `week of ${week.weekStartYmd}`}`}
                           aria-pressed={isOpen}
                           disabled={week.count === 0}
                         >
@@ -591,6 +610,10 @@ function formatSeconds(s: number): string {
 }
 
 // ───────────────────────────── helpers
+
+function monthName(ymd: string): string {
+  return new Date(`${ymd}T00:00:00.000Z`).toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+}
 
 function monthDay(ymd: string): string {
   const d = new Date(`${ymd}T00:00:00.000Z`);

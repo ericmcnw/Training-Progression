@@ -22,7 +22,8 @@ import ActivityHeader from "@/app/activities/_shared/ActivityHeader";
 import ActivityGoalsSection from "@/app/progress/details/ActivityGoalsSection";
 import { getDomainGoals, frequencyChipFor } from "@/lib/activity-goals";
 import { buildSessionsChartData } from "@/lib/activities/sessions-chart";
-import { CHART_RANGE_KEYS, CHART_RANGE_LABEL, resolveChartRange } from "@/lib/activities/chart-range";
+import { resolveChartRange } from "@/lib/activities/chart-range";
+import ChartRangePills from "@/app/activities/_shared/ChartRangePills";
 
 export const dynamic = "force-dynamic";
 
@@ -33,13 +34,6 @@ const ACCENT = domainColor("mobility");
 const ACCENT_BG = "rgba(192,132,252,0.08)";
 const ACCENT_BORDER = "rgba(192,132,252,0.28)";
 const ACCENT_TEXT = "rgba(216,180,254,0.95)";
-
-// Sky-blue is the app's "interactive selection" cue (range pills on
-// endurance, family tabs, chart selection). Used here for consistency
-// across all activity-world pill rows.
-const PILL_SELECT_BG = "rgba(120,190,255,0.15)";
-const PILL_SELECT_BORDER = "rgba(120,190,255,0.45)";
-const PILL_SELECT_TEXT = "rgba(191,219,254,0.98)";
 
 const RECENT_DEFAULT = 10;
 const RECENT_MAX = 100;
@@ -194,18 +188,7 @@ export default async function MobilityWorldPage(props: {
       />
 
       {/* Per-chart range pill — only this chart responds to it. */}
-      <div style={chartPillRowStyle}>
-        <span style={chartPillLabelStyle}>Chart range</span>
-        {CHART_RANGE_KEYS.map((w) => (
-          <Link
-            key={w}
-            href={buildHref(searchParams, { chart: w === "12w" ? undefined : w })}
-            style={chartRange === w ? pillSelectStyle : pillStyle}
-          >
-            {CHART_RANGE_LABEL[w]}
-          </Link>
-        ))}
-      </div>
+      <ChartRangePills current={chartRange} hrefFor={(w) => buildHref(searchParams, { chart: w === "12w" ? undefined : w })} />
 
       {chartHasData ? (
         <WeeklyBarChartWithSessions
@@ -403,44 +386,6 @@ const pulseValueStyle: React.CSSProperties = {
   lineHeight: 1,
 };
 
-// Per-chart time range pill row. Sits above the chart; only the chart
-// responds. Pattern: small "Chart range" label + horizontal pills.
-const chartPillRowStyle: React.CSSProperties = {
-  display: "flex",
-  gap: 6,
-  alignItems: "center",
-  flexWrap: "wrap",
-};
-
-const chartPillLabelStyle: React.CSSProperties = {
-  fontSize: 10,
-  fontWeight: 900,
-  letterSpacing: 0.5,
-  opacity: 0.55,
-  textTransform: "uppercase",
-  marginRight: 4,
-};
-
-const pillStyle: React.CSSProperties = {
-  padding: "5px 10px",
-  borderRadius: 999,
-  borderWidth: 1,
-  borderStyle: "solid",
-  borderColor: "rgba(255,255,255,0.12)",
-  background: "rgba(255,255,255,0.04)",
-  color: "inherit",
-  fontSize: 12,
-  fontWeight: 800,
-  textDecoration: "none",
-  whiteSpace: "nowrap",
-};
-
-const pillSelectStyle: React.CSSProperties = {
-  ...pillStyle,
-  background: PILL_SELECT_BG,
-  borderColor: PILL_SELECT_BORDER,
-  color: PILL_SELECT_TEXT,
-};
 
 const routineRowStyle: React.CSSProperties = {
   display: "flex",

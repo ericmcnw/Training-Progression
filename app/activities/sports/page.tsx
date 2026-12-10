@@ -7,17 +7,29 @@ import ActivityHeader from "@/app/activities/_shared/ActivityHeader";
 import { formatHoursMinutes } from "@/lib/progress";
 import { prisma } from "@/lib/prisma";
 import SupportRow from "./SupportRow";
+import ChartRangePills from "@/app/activities/_shared/ChartRangePills";
+import { CHART_RANGE_LABEL, resolveChartRange, type ChartRangeKey } from "@/lib/activities/chart-range";
 
 export const dynamic = "force-dynamic";
 
 // Sports dashboard — full build. Mirrors the endurance dashboard's
-// shape (interactive 12w stacked chart at the top, then per-activity
+// shape (interactive stacked chart at the top, then per-activity
 // content) but tuned for skill/session sports: durations + session
 // counts instead of distance, plus a prominent Climbing hero card
 // since climbing is the only sport with a deep world today.
-export default async function SportsDashboardPage() {
+type SearchParams = Record<string, string | string[] | undefined>;
+
+function windowLabelFor(range: ChartRangeKey): string {
+  return range === "all" ? "all time" : CHART_RANGE_LABEL[range];
+}
+
+export default async function SportsDashboardPage(props: { searchParams?: Promise<SearchParams> }) {
+  const searchParams = (await props.searchParams) ?? {};
+  const rawChart = searchParams.chart;
+  const { range: chartRange, weeks: chartWeeks, title: chartRangeTitle } = await resolveChartRange(Array.isArray(rawChart) ? rawChart[0] : rawChart);
+  const windowLabel = windowLabelFor(chartRange);
   const meta = ACTIVITY_FAMILY_META["sports"];
-  const chartData = await loadSportsChartData();
+  const chartData = await loadSportsChartData(chartWeeks);
   const allSports = activitiesByFamily("sports");
 
   // Supporting training — routines tagged with supportsSports (the
@@ -49,7 +61,7 @@ export default async function SportsDashboardPage() {
   const climbing = allSports.find((s) => s.slug === "climbing");
   const climbingStats = climbing ? statsBySlug.get(climbing.slug) : undefined;
 
-  const totalSessions12w = chartData.perSport.reduce((sum, p) => sum + p.sessions, 0);
+  const totalSessions = chartData.perSport.reduce((sum, p) => sum + p.sessions, 0);
 
   return (
     <>
@@ -60,19 +72,19 @@ export default async function SportsDashboardPage() {
             making the user hunt for it in the tile grid below. */}
         {climbing ? (
           <ClimbingHero
-            sessions12w={climbingStats?.sessions ?? 0}
+            sessions={climbingStats?.sessions ?? 0}
+            windowLabel={windowLabel}
             totalDurationSec={climbingStats?.totalDurationSec ?? 0}
             lastSessionAt={climbingStats?.lastSessionAt ?? null}
             accent={meta.accent}
           />
         ) : null}
 
-        {/* Interactive 12w stacked chart — always 12 weeks. Shows
-            sessions per week per sport so the user can scan cadence
-            without doing math. */}
+        <ChartRangePills current={chartRange} hrefFor={(w) => (w === "12w" ? "/activities/sports" : `/activities/sports?chart=${w}`)} />
+
         {chartData.series.length > 0 ? (
           <WeeklyEffortChart
-            title="Sessions per Week by Sport — Last 12 Weeks"
+            title={`Sessions per Week by Sport — ${chartRangeTitle}`}
             weekLabels={chartData.weekLabels}
             series={chartData.series}
             sessionsByWeek={chartData.sessionsByWeek}
@@ -80,20 +92,20 @@ export default async function SportsDashboardPage() {
           />
         ) : (
           <SectionCard
-            title="No sport sessions yet"
-            subtitle="Log a sport session to start populating this view."
+            title={chartRange === "all" ? "No sport sessions yet" : `No sport sessions in the last ${windowLabel}`}
+            subtitle={chartRange === "all" ? "Log a sport session to start populating this view." : "Pick a wider range above, or log a session."}
             actions={<SectionLinkButton href="/log?domain=sport" label="Add a sport" />}
           >
             <EmptyState message="Add the sports you play (climbing, surfing, golf, basketball, etc.) in the Sport section of the Log tab, then log a session to see this dashboard fill in." />
           </SectionCard>
         )}
 
-        {/* Top sports list — ranked by 12w session count. Each row
+        {/* Top sports list — ranked by session count in the range. Each row
             links into the per-sport page at /activities/<slug>. */}
         {chartData.perSport.length > 0 ? (
           <SectionCard
             title="Top sports"
-            subtitle={`${totalSessions12w} session${totalSessions12w === 1 ? "" : "s"} across ${chartData.perSport.length} sport${chartData.perSport.length === 1 ? "" : "s"} in the last 12 weeks`}
+            subtitle={`${totalSessions} session${totalSessions === 1 ? "" : "s"} across ${chartData.perSport.length} sport${chartData.perSport.length === 1 ? "" : "s"}, ${chartRange === "all" ? "all time" : `last ${windowLabel}`}`}
           >
             <div style={{ display: "grid", gap: 6 }}>
               {chartData.perSport.map((p) => (
@@ -104,6 +116,7 @@ export default async function SportsDashboardPage() {
                   sessions={p.sessions}
                   totalDurationSec={p.totalDurationSec}
                   lastSessionAt={p.lastSessionAt}
+                  windowLabel={windowLabel}
                   accent={meta.accent}
                 />
               ))}
@@ -168,6 +181,7 @@ export default async function SportsDashboardPage() {
                   sessions={stats?.sessions ?? 0}
                   totalDurationSec={stats?.totalDurationSec ?? 0}
                   hasDeepWorld={Boolean(entry.hasDeepWorld)}
+                  windowLabel={windowLabel}
                   accent={meta.accent}
                 />
               );
@@ -182,12 +196,14 @@ export default async function SportsDashboardPage() {
 // ─── Climbing hero ───────────────────────────────────────────────────────────
 
 function ClimbingHero({
-  sessions12w,
+  sessions,
+  windowLabel,
   totalDurationSec,
   lastSessionAt,
   accent,
 }: {
-  sessions12w: number;
+  sessions: number;
+  windowLabel: string;
   totalDurationSec: number;
   lastSessionAt: Date | null;
   accent: string;
@@ -202,7 +218,7 @@ function ClimbingHero({
         </span>
       </div>
       <div style={heroStats}>
-        <HeroStat value={String(sessions12w)} label={sessions12w === 1 ? "session 12w" : "sessions 12w"} />
+        <HeroStat value={String(sessions)} label={`${sessions === 1 ? "session" : "sessions"} ${windowLabel}`} />
         {totalDurationSec > 0 ? (
           <HeroStat value={formatHoursMinutes(totalDurationSec)} label="active time" />
         ) : null}
@@ -234,6 +250,7 @@ function SportRankingRow({
   sessions,
   totalDurationSec,
   lastSessionAt,
+  windowLabel,
   accent,
 }: {
   slug: string;
@@ -241,6 +258,7 @@ function SportRankingRow({
   sessions: number;
   totalDurationSec: number;
   lastSessionAt: Date | null;
+  windowLabel: string;
   accent: string;
 }) {
   return (
@@ -255,7 +273,7 @@ function SportRankingRow({
             : ""}
         </div>
       </div>
-      <span style={metricChip(accent)}>{sessions}× 12w</span>
+      <span style={metricChip(accent)}>{sessions}× {windowLabel}</span>
       <span style={{ fontSize: 16, opacity: 0.4, fontWeight: 700 }}>›</span>
     </Link>
   );
@@ -270,6 +288,7 @@ function SportTile({
   sessions,
   totalDurationSec,
   hasDeepWorld,
+  windowLabel,
   accent,
 }: {
   slug: string;
@@ -278,6 +297,7 @@ function SportTile({
   sessions: number;
   totalDurationSec: number;
   hasDeepWorld: boolean;
+  windowLabel: string;
   accent: string;
 }) {
   const active = sessions > 0;
@@ -293,12 +313,12 @@ function SportTile({
           <>
             <span style={tilePrimary(accent)}>{sessions}</span>
             <span style={tileSecondary}>
-              {sessions === 1 ? "session 12w" : "sessions 12w"}
+              {`${sessions === 1 ? "session" : "sessions"} ${windowLabel}`}
               {totalDurationSec > 0 ? ` · ${formatHoursMinutes(totalDurationSec)}` : ""}
             </span>
           </>
         ) : (
-          <span style={tileNoData}>No recent sessions</span>
+          <span style={tileNoData}>No sessions {windowLabel === "all time" ? "yet" : `in ${windowLabel}`}</span>
         )}
       </div>
     </Link>
