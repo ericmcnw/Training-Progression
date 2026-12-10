@@ -9,6 +9,7 @@
 // wire to a client component without losing fidelity.
 
 import { prisma } from "@/lib/prisma";
+import { parseSnowRuns, type SnowRun } from "@/lib/snow-runs";
 import { isSessionKind } from "@/lib/routines";
 import type { ExerciseUnitValue } from "@/lib/exercises";
 import type { GuidedStepKind, RoutineKind } from "@/generated/prisma";
@@ -149,6 +150,7 @@ export type LogSummarySportData =
       sport: string;
       sessionType?: string;
       extras?: Record<string, string | number>;
+      runList?: SnowRun[];
     }
   | { kind: "unknown" };
 
@@ -341,6 +343,7 @@ function parseSportData(raw: unknown): LogSummarySportData | null {
 
   // Generic sport — basketball/surfing/snowboarding/etc. carry sessionType
   // + extras under the same sport: "<slug>" discriminator.
+  const runList = parseSnowRuns(obj.runList);
   const extrasRaw = obj.extras as Record<string, unknown> | undefined;
   const extras: Record<string, string | number> = {};
   if (extrasRaw && typeof extrasRaw === "object") {
@@ -353,6 +356,7 @@ function parseSportData(raw: unknown): LogSummarySportData | null {
     sport,
     sessionType: typeof obj.sessionType === "string" ? obj.sessionType : undefined,
     extras: Object.keys(extras).length > 0 ? extras : undefined,
+    ...(runList.length > 0 ? { runList } : {}),
   };
 }
 

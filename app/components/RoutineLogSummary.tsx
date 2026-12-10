@@ -18,6 +18,7 @@ import type { ClimbOutcome, ClimbGradeSystem } from "@/lib/climb-types";
 import type { LogSummaryData } from "@/lib/log-summary";
 import WeatherBadge from "@/app/components/WeatherBadge";
 import { gearTypeMeta } from "@/lib/gear-types";
+import { snowRunTotals, type SnowRun } from "@/lib/snow-runs";
 import {
   describePoolSwimSet,
   formatPoolDistance,
@@ -250,6 +251,10 @@ export default function RoutineLogSummary({ data }: { data: LogSummaryData }) {
       {/* Generic-sport extras grid — basketball points, surfing wave
           count, snowboarding runs, etc. Each value renders as a
           labeled chip; empty extras hides the panel. */}
+      {data.sportData?.kind === "generic-sport" && data.sportData.runList && data.sportData.runList.length > 0 ? (
+        <SnowRunsPanel runs={data.sportData.runList} />
+      ) : null}
+
       {data.sportData?.kind === "generic-sport" &&
       data.sportData.extras &&
       Object.keys(data.sportData.extras).length > 0 ? (
@@ -833,6 +838,45 @@ function PoolSwimPanel({ pool }: { pool: PoolSwimData }) {
     </section>
   );
 }
+
+function SnowRunsPanel({ runs }: { runs: SnowRun[] }) {
+  const totals = snowRunTotals(runs);
+  return (
+    <section style={panel}>
+      <div style={panelHeader}>
+        RUNS · {totals.laps}
+        {totals.distanceMi > 0 ? ` · ${totals.distanceMi.toFixed(1)} MI` : ""}
+      </div>
+      <div style={contentPad}>
+        <div style={{ display: "grid", gap: 6 }}>
+          {runs.map((r, i) => (
+            <div key={i} style={snowRunRow}>
+              <span style={{ fontWeight: 900, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
+                {r.name || "Unnamed run"}
+              </span>
+              <span style={{ opacity: 0.75, whiteSpace: "nowrap" }}>
+                {r.distanceMi !== undefined ? `${r.distanceMi} mi` : ""}
+                {r.laps > 1 ? `${r.distanceMi !== undefined ? " · " : ""}×${r.laps}` : ""}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+const snowRunRow: React.CSSProperties = {
+  display: "flex",
+  justifyContent: "space-between",
+  alignItems: "baseline",
+  gap: 10,
+  fontSize: 13.5,
+  padding: "8px 10px",
+  borderRadius: 10,
+  border: "1px solid rgba(255,255,255,0.08)",
+  background: "rgba(255,255,255,0.03)",
+};
 
 function SportExtrasPanel({ extras }: { extras: Record<string, string | number> }) {
   return (

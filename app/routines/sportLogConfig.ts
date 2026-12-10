@@ -121,7 +121,7 @@ export const SPORT_LOG_CONFIG: Record<string, SportLogConfig> = {
       { value: "backcountry", label: "Backcountry" },
     ],
     extras: [
-      { key: "runs", label: "Runs", type: "number", numericHint: "integer" },
+      { key: "runs", label: "Run count", type: "number", numericHint: "integer" },
       { key: "conditions", label: "Conditions", type: "text", placeholder: "e.g. groomers, fresh pow, icy" },
     ],
   },
@@ -134,7 +134,7 @@ export const SPORT_LOG_CONFIG: Record<string, SportLogConfig> = {
       { value: "backcountry", label: "Backcountry" },
     ],
     extras: [
-      { key: "runs", label: "Runs", type: "number", numericHint: "integer" },
+      { key: "runs", label: "Run count", type: "number", numericHint: "integer" },
       { key: "conditions", label: "Conditions", type: "text", placeholder: "e.g. groomers, fresh pow, icy" },
     ],
   },

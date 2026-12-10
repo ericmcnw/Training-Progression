@@ -15,6 +15,8 @@ import { gearToPickInput, type GearPick } from "@/lib/gear-pick-types";
 import { HoursMinutesField, inputStyle, parseHoursMinutes, textareaStyle } from "@/app/routines/[id]/log/form-ui";
 import { EffortSlider } from "@/app/components/strain/EffortSlider";
 import { useLearnedEffortPrefill } from "@/app/components/strain/useLearnedEffort";
+import SnowRunListField from "./SnowRunListField";
+import { SNOW_RUN_SPORTS, snowRunsFromDrafts, type SnowRunDraft } from "@/lib/snow-runs";
 
 // One row in the SPORT section, representing a user's selected sport.
 // Tap → log sheet. Each sport has its own rich form when one exists,
@@ -76,6 +78,8 @@ type GenericDraft = {
   effort: number | null;
   /** Gear used (boards etc.) — saved to inventory + linked on save. */
   gear: GearPick[];
+  /** Named runs (snow sports only). */
+  runList: SnowRunDraft[];
 };
 
 // Exported so other surfaces (the home FAB, future quick-actions)
@@ -99,8 +103,12 @@ function LogSheet({ sport, onClose }: { sport: SportRowData; onClose: () => void
       extras: {},
       effort: null,
       gear: [],
+      runList: [],
     }
   );
+  const hasRunList = SNOW_RUN_SPORTS.has(sport.slug);
+  const runDrafts = Array.isArray(draft.runList) ? draft.runList : [];
+  const namedRuns = hasRunList ? snowRunsFromDrafts(runDrafts) : [];
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
@@ -152,6 +160,7 @@ function LogSheet({ sport, onClose }: { sport: SportRowData; onClose: () => void
     const extrasOut: Record<string, string | number | undefined> = {};
     for (const f of config.extras ?? []) {
       if (!isExtraVisible(f, draft.extras)) continue; // don't persist hidden (e.g. 1v1 teammate)
+      if (f.key === "runs" && namedRuns.length > 0) continue;
       const raw = (draft.extras[f.key] ?? "").trim();
       if (raw === "") continue;
       extrasOut[f.key] = f.type === "number" ? Number(raw) : raw;
@@ -167,6 +176,7 @@ function LogSheet({ sport, onClose }: { sport: SportRowData; onClose: () => void
           spotValue: draft.spot,
           sessionType: draft.sessionType.trim() || undefined,
           extras: extrasOut,
+          runList: namedRuns.length > 0 ? namedRuns : undefined,
           effort: draft.effort,
           gearPicks: gearToPickInput(draft.gear),
         });
@@ -255,6 +265,18 @@ function LogSheet({ sport, onClose }: { sport: SportRowData; onClose: () => void
         label="How long?"
       />
 
+      {hasRunList ? (
+        <div style={fieldGroup}>
+          <span style={fieldLabelText}>Runs</span>
+          <SnowRunListField
+            sportSlug={sport.slug}
+            value={runDrafts}
+            onChange={(next) => setDraft((d) => ({ ...d, runList: next }))}
+            spotId={draft.spot?.kind === "saved" && draft.spot.ref.kind === "activitySpot" ? draft.spot.ref.id : null}
+          />
+        </div>
+      ) : null}
+
       {/* Per-sport extra fields — surfing wave count, basketball score,
           spikeball format + teammate/opponents, etc. Conditional fields
           (showIf) only render when their condition is met. */}
@@ -262,6 +284,7 @@ function LogSheet({ sport, onClose }: { sport: SportRowData; onClose: () => void
         <div style={extrasGrid}>
           {config.extras
             .filter((f) => isExtraVisible(f, draft.extras))
+            .filter((f) => !(hasRunList && f.key === "runs" && runDrafts.length > 0))
             .map((f) => {
               const fullWidth = f.type === "textarea" || f.type === "select" || f.type === "person";
               return (

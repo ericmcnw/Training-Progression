@@ -29,6 +29,8 @@ import { EffortSlider } from "@/app/components/strain/EffortSlider";
 import { predictEffortDefault } from "@/lib/strain";
 import GearPicker from "@/app/components/log/GearPicker";
 import { gearToPickInput, type GearPick } from "@/lib/gear-pick-types";
+import SnowRunListField from "@/app/routines/SnowRunListField";
+import { SNOW_RUN_SPORTS, parseSnowRuns, snowRunDrafts, snowRunsFromDrafts, type SnowRunDraft } from "@/lib/snow-runs";
 
 type CommonProps = {
   routineId: string;
@@ -505,6 +507,10 @@ function EditGenericSport({
   const [gear, setGear] = useState<GearPick[]>(initialGear);
   const [sessionType, setSessionType] = useState(parsed.sessionType);
   const [extras, setExtras] = useState<GenericSportExtras>(parsed.extras);
+  const hasRunList = SNOW_RUN_SPORTS.has(sportSlug);
+  const [runDrafts, setRunDrafts] = useState<SnowRunDraft[]>(() =>
+    snowRunDrafts(parseSnowRuns((sportData as Record<string, unknown> | null)?.runList)),
+  );
   const [people, setPeople] = useState<string[]>([]);
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -529,9 +535,11 @@ function EditGenericSport({
       setError("Enter a valid duration (under 24 hours).");
       return;
     }
+    const namedRuns = hasRunList ? snowRunsFromDrafts(runDrafts) : [];
     const extrasOut: Record<string, string | number | undefined> = {};
     for (const f of config.extras ?? []) {
       if (!isExtraVisible(f, extras)) continue; // don't persist hidden conditional fields
+      if (f.key === "runs" && namedRuns.length > 0) continue;
       const raw = (extras[f.key] ?? "").trim();
       if (raw === "") continue;
       extrasOut[f.key] = f.type === "number" ? Number(raw) : raw;
@@ -547,6 +555,7 @@ function EditGenericSport({
           spotValue: spot,
           sessionType: sessionType.trim() || undefined,
           extras: extrasOut,
+          runList: namedRuns.length > 0 ? namedRuns : undefined,
           effort,
           gearPicks: gearToPickInput(gear),
         });
@@ -632,10 +641,23 @@ function EditGenericSport({
         </div>
       </Field>
 
+      {hasRunList ? (
+        <div style={fieldGroup}>
+          <span style={effortLabelStyle}>Runs</span>
+          <SnowRunListField
+            sportSlug={sportSlug}
+            value={runDrafts}
+            onChange={setRunDrafts}
+            spotId={spot?.kind === "saved" && spot.ref.kind === "activitySpot" ? spot.ref.id : null}
+          />
+        </div>
+      ) : null}
+
       {config.extras && config.extras.length > 0 ? (
         <div style={extrasGrid}>
           {config.extras
             .filter((f) => isExtraVisible(f, extras))
+            .filter((f) => !(hasRunList && f.key === "runs" && runDrafts.length > 0))
             .map((f) => (
               <Field key={f.key} label={f.label}>
                 <SportExtraControl

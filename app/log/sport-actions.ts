@@ -33,6 +33,7 @@ import { clampEffort } from "@/lib/strain";
 import { createActivityZoneActivitiesForLog } from "@/lib/zone-activities";
 import { stampLogWeather } from "@/lib/weather-stamp";
 import { setLogGear, type GearPickInput } from "@/lib/gear";
+import { SNOW_RUN_SPORTS, parseSnowRuns, snowRunTotals, type SnowRun } from "@/lib/snow-runs";
 
 // Shared pool of people you've logged with/against, gathered from every
 // sport log's person-typed extras (+ legacy free-text opponent fields).
@@ -93,6 +94,8 @@ export type LogSportInput = {
    *  conditions, etc.). Shape varies per sport. Stored verbatim
    *  inside RoutineLog.sportData under `extras`. */
   extras?: Record<string, string | number | undefined>;
+  /** Named runs for snow sports; stored as sportData.runList. */
+  runList?: SnowRun[];
   /** Perceived effort 1-10 (RPE). null/omitted = unrated; estimated
    *  downstream by the strain model. */
   effort?: number | null;
@@ -350,13 +353,15 @@ export async function logSportAction(input: LogSportInput): Promise<{ logId: str
     }
   }
 
+  const runList = snowRunListFor(input.sportSlug, input.runList, cleanExtras);
   const sportType = input.sessionType?.trim();
   const sportData =
-    sportType || Object.keys(cleanExtras).length > 0
+    sportType || Object.keys(cleanExtras).length > 0 || runList
       ? {
           sport: input.sportSlug,
           ...(sportType ? { sessionType: sportType } : {}),
           ...(Object.keys(cleanExtras).length > 0 ? { extras: cleanExtras } : {}),
+          ...(runList ? { runList } : {}),
         }
       : undefined;
 
@@ -403,6 +408,7 @@ export async function updateSportLogAction(input: {
   spotValue?: SpotPickerValue;
   sessionType?: string;
   extras?: Record<string, string | number | undefined>;
+  runList?: SnowRun[];
   sportSlug: string;
   /** Perceived effort 1-10, or null to clear. Backfillable on edit. */
   effort?: number | null;
@@ -427,13 +433,15 @@ export async function updateSportLogAction(input: {
       cleanExtras[k] = typeof v === "string" ? v.trim() : v;
     }
   }
+  const runList = snowRunListFor(input.sportSlug, input.runList, cleanExtras);
   const sportType = input.sessionType?.trim();
   const sportData =
-    sportType || Object.keys(cleanExtras).length > 0
+    sportType || Object.keys(cleanExtras).length > 0 || runList
       ? {
           sport: input.sportSlug,
           ...(sportType ? { sessionType: sportType } : {}),
           ...(Object.keys(cleanExtras).length > 0 ? { extras: cleanExtras } : {}),
+          ...(runList ? { runList } : {}),
         }
       : null;
 
@@ -472,3 +480,47 @@ export async function updateSportLogAction(input: {
 // Re-export the predicate for client code that needs to know if a
 // given routine id is a synthetic sport routine.
 export { isSyntheticSportRoutineId };
+
+// A run list replaces the typed run count: the count is derived from laps so
+// the existing pulse and summary reads keep working off extras.runs.
+function snowRunListFor(
+  sportSlug: string,
+  raw: SnowRun[] | undefined,
+  cleanExtras: Record<string, string | number>,
+): SnowRun[] | null {
+  if (!SNOW_RUN_SPORTS.has(sportSlug)) return null;
+  const runs = parseSnowRuns(raw);
+  if (runs.length === 0) return null;
+  cleanExtras.runs = snowRunTotals(runs).laps;
+  return runs;
+}
+
+export type KnownSnowRun = { name: string; distanceMi: number | null; spotIds: string[] };
+
+// Run names already logged at any snow mountain, newest distance first, so
+// the run field can suggest "Upper Ripcord" instead of making you retype it.
+export async function listKnownSnowRuns(sportSlug: string): Promise<KnownSnowRun[]> {
+  if (!SNOW_RUN_SPORTS.has(sportSlug)) return [];
+  const routineIds = compatibleActivitySlugs(sportSlug)
+    .filter((slug) => SNOW_RUN_SPORTS.has(slug))
+    .map(getSyntheticSportRoutineId);
+  const logs = await prisma.routineLog.findMany({
+    where: { routineId: { in: routineIds } },
+    orderBy: { performedAt: "desc" },
+    take: 300,
+    select: { sportData: true, activitySpotId: true },
+  });
+  const byName = new Map<string, KnownSnowRun>();
+  for (const log of logs) {
+    const sd = log.sportData as Record<string, unknown> | null;
+    for (const run of parseSnowRuns(sd?.runList)) {
+      if (!run.name) continue;
+      const key = run.name.toLowerCase();
+      const known = byName.get(key) ?? { name: run.name, distanceMi: null, spotIds: [] };
+      if (known.distanceMi === null && run.distanceMi !== undefined) known.distanceMi = run.distanceMi;
+      if (log.activitySpotId && !known.spotIds.includes(log.activitySpotId)) known.spotIds.push(log.activitySpotId);
+      byName.set(key, known);
+    }
+  }
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
