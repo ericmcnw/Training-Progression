@@ -24,7 +24,7 @@ import ActivityGoalsSection from "@/app/progress/details/ActivityGoalsSection";
 import { getDomainGoals, frequencyChipFor } from "@/lib/activity-goals";
 import EnduranceQuickLogButton from "@/app/routines/EnduranceQuickLogButton";
 import EnduranceFilterBar from "./EnduranceFilterBar";
-import { resolveChartRange } from "@/lib/activities/chart-range";
+import { CHART_RANGE_KEYS, resolveChartRange, type ChartRangeKey } from "@/lib/activities/chart-range";
 
 export const dynamic = "force-dynamic";
 
@@ -35,35 +35,29 @@ function getParam(params: SearchParams, key: string) {
   return Array.isArray(value) ? value[0] : value;
 }
 
-// Range filter — ONE control that drives the charts AND the stats/lists
-// below (4w/12w narrow the charts; "all" widens stats/lists to all-time
-// while charts stay at their 12-week max). Yearly evaluation lives on
-// /reports, so the old 7d/1y options collapsed into this set; legacy URLs
-// normalize.
-type RangeFilter = "4w" | "12w" | "all";
-
-const RANGE_DAYS: Record<Exclude<RangeFilter, "all">, number> = {
-  "4w": 28,
-  "12w": 84,
-};
+// One range drives the charts AND the stats/lists below. Endurance opens on
+// 4 weeks rather than the shared 12-week default; "7d" is a legacy URL.
+type RangeFilter = ChartRangeKey;
 
 function parseRange(value: string | undefined): RangeFilter {
-  if (value === "4w" || value === "12w" || value === "all") return value;
+  if ((CHART_RANGE_KEYS as readonly string[]).includes(value ?? "")) return value as RangeFilter;
   if (value === "7d") return "4w";
-  if (value === "1y") return "all";
+  if (value === "1y") return "52w";
   return "4w";
 }
 
-function cutoffForRange(range: RangeFilter): Date | null {
+function cutoffForRange(range: RangeFilter, weeks: number): Date | null {
   if (range === "all") return null;
   const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - RANGE_DAYS[range]);
+  cutoff.setDate(cutoff.getDate() - weeks * 7);
   return cutoff;
 }
 
 function rangeLabel(range: RangeFilter): string {
   if (range === "4w") return "Last 4 weeks";
   if (range === "12w") return "Last 12 weeks";
+  if (range === "26w") return "Last 6 months";
+  if (range === "52w") return "Last year";
   return "All time";
 }
 
@@ -88,9 +82,11 @@ export default async function EnduranceWorldPage(props: {
   const typeSlug = getParam(searchParams, "type") ?? null;
   const range = parseRange(getParam(searchParams, "range"));
 
-  const cutoff = cutoffForRange(range);
-  // Charts follow the range: 4w → 4-week charts; 12w/all → the 12-week max.
-  const chartWeeks = range === "4w" ? 4 : range === "12w" ? 12 : (await resolveChartRange("all")).weeks;
+  const { weeks: chartWeeks, title: chartRangeTitle } = await resolveChartRange(range);
+  const cutoff = cutoffForRange(range, chartWeeks);
+  // Pace only means something within one sport; across walks, hikes and
+  // rides it mostly measures the mix.
+  const showPace = familySlug === "running";
 
   const [families, logs, chartData, paceData, domainGoals, prPool] = await Promise.all([
     prisma.enduranceFamily.findMany({
@@ -137,7 +133,7 @@ export default async function EnduranceWorldPage(props: {
     loadEnduranceChartData({ familySlug, typeSlug, weeks: chartWeeks }),
     // Pace chart — multi-line by type on Overview / family views, switches
     // to per-session points when a specific type is selected.
-    loadEndurancePaceChart({ familySlug, typeSlug, weeks: chartWeeks }),
+    showPace ? loadEndurancePaceChart({ familySlug, typeSlug, weeks: chartWeeks }) : Promise.resolve(null),
     // Goals pointed at the endurance domain (incl. "Endurance 3×/week"
     // domain goals) — powers the header chip + Active Goals section.
     getDomainGoals("cardio"),
@@ -272,10 +268,10 @@ export default async function EnduranceWorldPage(props: {
           <WeeklyBarChartWithSessions
             title={
               activeType
-                ? `Miles per Week — ${activeType.name} · Last ${chartWeeks} Weeks`
+                ? `Miles per Week — ${activeType.name} · ${chartRangeTitle}`
                 : activeFamily
-                ? `Miles per Week — ${activeFamily.name} · Last ${chartWeeks} Weeks`
-                : `Miles per Week by Activity — Last ${chartWeeks} Weeks`
+                ? `Miles per Week — ${activeFamily.name} · ${chartRangeTitle}`
+                : `Miles per Week by Activity — ${chartRangeTitle}`
             }
             weekLabels={chartData.weekLabels}
             series={chartData.series}
@@ -294,17 +290,16 @@ export default async function EnduranceWorldPage(props: {
           />
         ) : null}
 
-        {/* Pace chart — follows the same filters. Multi-line when the page
-            is unscoped or scoped to a family; one point per session when a
-            specific type is selected. */}
+        {/* Pace chart — running only. One line per run type on the family
+            view; one point per session when a specific type is selected. */}
         {paceData ? (
           <PaceLineChart
             title={
               paceData.mode === "weekly"
                 ? activeFamily
-                  ? `Average Pace per Week — ${activeFamily.name} · Last ${chartWeeks} Weeks`
-                  : `Average Pace per Week — Last ${chartWeeks} Weeks`
-                : `${paceData.typeName} · Pace per Session — Last ${chartWeeks} Weeks`
+                  ? `Average Pace per Week — ${activeFamily.name} · ${chartRangeTitle}`
+                  : `Average Pace per Week — ${chartRangeTitle}`
+                : `${paceData.typeName} · Pace per Session — ${chartRangeTitle}`
             }
             subtitle={
               paceData.mode === "weekly"

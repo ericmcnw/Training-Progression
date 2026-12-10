@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import type { CSSProperties } from "react";
+import { CHART_RANGE_KEYS, CHART_RANGE_LABEL, type ChartRangeKey } from "@/lib/activities/chart-range";
 
 // One filter bar for the endurance page: an Activity picker (family + type
 // merged into a single grouped select) and a Range control. Replaces the
@@ -15,11 +16,7 @@ export type FilterFamily = {
   types: Array<{ slug: string; name: string }>;
 };
 
-const RANGES: Array<{ value: "4w" | "12w" | "all"; label: string }> = [
-  { value: "4w", label: "4w" },
-  { value: "12w", label: "12w" },
-  { value: "all", label: "All" },
-];
+const RANGES = CHART_RANGE_KEYS.map((value) => ({ value, label: CHART_RANGE_LABEL[value] }));
 
 export default function EnduranceFilterBar({
   families,
@@ -30,7 +27,7 @@ export default function EnduranceFilterBar({
   families: FilterFamily[];
   familySlug: string;
   typeSlug: string | null;
-  range: "4w" | "12w" | "all";
+  range: ChartRangeKey;
 }) {
   const router = useRouter();
 
