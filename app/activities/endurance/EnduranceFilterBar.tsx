@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import type { CSSProperties } from "react";
-import { CHART_RANGE_KEYS, CHART_RANGE_LABEL, type ChartRangeKey } from "@/lib/activities/chart-range";
+import { CHART_RANGE_KEYS, CHART_RANGE_LABEL, type ChartRangeKey } from "@/lib/activities/chart-range-keys";
 
 // One filter bar for the endurance page: an Activity picker (family + type
 // merged into a single grouped select) and a Range control. Replaces the

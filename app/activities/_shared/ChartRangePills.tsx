@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
-import { CHART_RANGE_KEYS, CHART_RANGE_LABEL, type ChartRangeKey } from "@/lib/activities/chart-range";
+import { CHART_RANGE_KEYS, CHART_RANGE_LABEL, type ChartRangeKey } from "@/lib/activities/chart-range-keys";
 
 type Props = {
   current: ChartRangeKey;

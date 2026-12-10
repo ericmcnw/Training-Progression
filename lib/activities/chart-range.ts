@@ -1,15 +1,7 @@
 import { prisma } from "@/lib/prisma";
+import { CHART_RANGE_KEYS, type ChartRangeKey } from "@/lib/activities/chart-range-keys";
 
-export const CHART_RANGE_KEYS = ["4w", "12w", "26w", "52w", "all"] as const;
-export type ChartRangeKey = (typeof CHART_RANGE_KEYS)[number];
-
-export const CHART_RANGE_LABEL: Record<ChartRangeKey, string> = {
-  "4w": "4w",
-  "12w": "12w",
-  "26w": "6mo",
-  "52w": "1y",
-  all: "All",
-};
+export { CHART_RANGE_KEYS, CHART_RANGE_LABEL, type ChartRangeKey } from "@/lib/activities/chart-range-keys";
 
 const TITLE: Record<ChartRangeKey, string> = {
   "4w": "Last 4 Weeks",

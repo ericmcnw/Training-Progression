@@ -19,7 +19,7 @@ import Popover from "./Popover";
 import { getHomeLogReport, type LogReport } from "./log-detail-action";
 import WeatherBadge from "@/app/components/WeatherBadge";
 import ChartRangePills from "@/app/activities/_shared/ChartRangePills";
-import type { ChartRangeKey } from "@/lib/activities/chart-range";
+import type { ChartRangeKey } from "@/lib/activities/chart-range-keys";
 import type { DomainVolume } from "./domain-volume";
 import { getDomainVolume } from "./domain-volume-action";
 
