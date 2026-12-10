@@ -23,6 +23,8 @@ import { getDomainGoals, frequencyChipFor } from "@/lib/activity-goals";
 import { buildSessionsChartData } from "@/lib/activities/sessions-chart";
 import { resolveChartRange } from "@/lib/activities/chart-range";
 import ChartRangePills from "@/app/activities/_shared/ChartRangePills";
+import { loadHabitHitRates } from "@/lib/activities/habit-hit-rate";
+import HabitHitRateChart from "./HabitHitRateChart";
 
 export const dynamic = "force-dynamic";
 
@@ -161,6 +163,10 @@ export default async function LifestyleWorldPage(props: {
   const chartHasData = chartData.series.some((s) =>
     s.weeklyValues.some((v) => v > 0)
   );
+  const hitRates = await loadHabitHitRates({
+    routines: lifestyleRoutines.map((r) => ({ id: r.id, name: r.name })),
+    weeks: chartWeeks,
+  });
 
   // Build the per-day labels for the consistency strip — 84 days oldest
   // → newest. Marking Sundays for the week-divider lines.
@@ -207,6 +213,10 @@ export default async function LifestyleWorldPage(props: {
 
       {/* Per-chart range pill — only this chart responds. */}
       <ChartRangePills current={chartRange} hrefFor={(w) => buildHref(searchParams, { chart: w === "12w" ? undefined : w })} />
+
+      {lifestyleRoutines.length > 0 ? (
+        <HabitHitRateChart title={`Target hit rate per habit — ${chartRangeTitle}`} data={hitRates} />
+      ) : null}
 
       {chartHasData ? (
         <WeeklyBarChartWithSessions
