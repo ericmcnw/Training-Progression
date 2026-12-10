@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { addDaysYmd, toAppYmd, todayAppYmd } from "@/lib/dates";
+import { addDaysYmd, formatAppDateTime, toAppYmd, todayAppYmd } from "@/lib/dates";
 import { effectiveRoutineDomain } from "@/lib/routines";
 import { getLogDisplayName } from "@/lib/routine-display";
 import { getWeekBoundsSunday } from "@/lib/week";
@@ -59,8 +59,8 @@ function monthlyPeriods(today: string, count: number): Period[] {
   return out;
 }
 
-function timeLabel(date: Date): string {
-  return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+export function timeLabel(date: Date): string {
+  return formatAppDateTime(date, { hour: "numeric", minute: "2-digit" });
 }
 
 export function buildDomainVolumeSeries(

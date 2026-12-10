@@ -37,7 +37,7 @@ import {
   type WeatherSnapshot,
 } from "@/lib/weather";
 import { getMovementPatternData } from "./movement-patterns";
-import { buildDomainVolumeSeries, defaultDomainVolumePeriods } from "./domain-volume";
+import { buildDomainVolumeSeries, defaultDomainVolumePeriods, timeLabel } from "./domain-volume";
 import type {
   DayTodo,
   DomainSeries,
@@ -70,10 +70,6 @@ function dayLabelOf(ymd: string): string {
 
 function dayNumberOf(ymd: string): string {
   return String(Number(ymd.slice(-2)));
-}
-
-function timeLabel(date: Date): string {
-  return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
 
 // Pings within this radius of home are treated as "home" — the home-base daily
