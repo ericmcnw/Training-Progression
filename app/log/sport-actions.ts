@@ -12,6 +12,7 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@/generated/prisma";
 import {
   ensureSportSelected,
   getSyntheticSportRoutineId,
@@ -462,7 +463,7 @@ export async function updateSportLogAction(input: {
       // cleared on edit instead of orphaned. resolveSpotForLog
       // returns null for non-climbing sports.
       climbLocationId: spotResolved.climbLocationId,
-      sportData: sportData ?? undefined,
+      sportData: sportData ?? Prisma.DbNull,
     },
   });
 

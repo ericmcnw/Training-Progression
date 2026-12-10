@@ -16,7 +16,7 @@ import { HoursMinutesField, inputStyle, parseHoursMinutes, textareaStyle } from 
 import { EffortSlider } from "@/app/components/strain/EffortSlider";
 import { useLearnedEffortPrefill } from "@/app/components/strain/useLearnedEffort";
 import SnowRunListField from "./SnowRunListField";
-import { SNOW_RUN_SPORTS, snowRunsFromDrafts, type SnowRunDraft } from "@/lib/snow-runs";
+import { SNOW_RUN_SPORTS, normalizeSnowRunDrafts, snowRunsFromDrafts, type SnowRunDraft } from "@/lib/snow-runs";
 
 // One row in the SPORT section, representing a user's selected sport.
 // Tap → log sheet. Each sport has its own rich form when one exists,
@@ -107,7 +107,7 @@ function LogSheet({ sport, onClose }: { sport: SportRowData; onClose: () => void
     }
   );
   const hasRunList = SNOW_RUN_SPORTS.has(sport.slug);
-  const runDrafts = Array.isArray(draft.runList) ? draft.runList : [];
+  const runDrafts = normalizeSnowRunDrafts(draft.runList);
   const namedRuns = hasRunList ? snowRunsFromDrafts(runDrafts) : [];
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);

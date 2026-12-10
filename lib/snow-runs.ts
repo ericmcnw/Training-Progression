@@ -1,3 +1,5 @@
+import { toAppYmd } from "@/lib/dates";
+
 // One named run on the mountain, stored under RoutineLog.sportData.runList
 // for snowboarding and skiing logs. `laps` is how many times it was ridden
 // that day, so a repeated trail is one row, not ten.
@@ -28,9 +30,19 @@ export function parseSnowRuns(raw: unknown): SnowRun[] {
   return out;
 }
 
+const draftText = (v: unknown) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
+
+/** Drafts round-trip through localStorage, so rows are re-checked here. */
+export function normalizeSnowRunDrafts(raw: unknown): SnowRunDraft[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((r): r is Record<string, unknown> => !!r && typeof r === "object")
+    .map((r) => ({ name: draftText(r.name), distanceMi: draftText(r.distanceMi), laps: draftText(r.laps) || "1" }));
+}
+
 export function snowRunsFromDrafts(drafts: SnowRunDraft[]): SnowRun[] {
   return parseSnowRuns(
-    drafts.map((d) => ({
+    normalizeSnowRunDrafts(drafts).map((d) => ({
       name: d.name,
       distanceMi: d.distanceMi.trim() === "" ? undefined : Number(d.distanceMi),
       laps: d.laps.trim() === "" ? 1 : Number(d.laps),
@@ -54,4 +66,45 @@ export function snowRunTotals(runs: SnowRun[]): { laps: number; distanceMi: numb
     distanceMi += (r.distanceMi ?? 0) * r.laps;
   }
   return { laps, distanceMi: Math.round(distanceMi * 100) / 100 };
+}
+
+export type SnowRunStat = { name: string; laps: number; days: number; distanceMi?: number; lastAt: Date };
+
+export type SnowRunSummary = {
+  days: number;
+  laps: number;
+  distanceMi: number;
+  biggestDay: { at: Date; laps: number } | null;
+  runs: SnowRunStat[];
+};
+
+export function summarizeSnowRuns(logs: Array<{ performedAt: Date; sportData: unknown }>): SnowRunSummary {
+  const byName = new Map<string, SnowRunStat>();
+  const dayKeys = new Set<string>();
+  let laps = 0;
+  let distanceMi = 0;
+  let biggestDay: SnowRunSummary["biggestDay"] = null;
+  const newestFirst = [...logs].sort((a, b) => b.performedAt.getTime() - a.performedAt.getTime());
+  for (const log of newestFirst) {
+    const runs = parseSnowRuns((log.sportData as Record<string, unknown> | null)?.runList);
+    if (runs.length === 0) continue;
+    const totals = snowRunTotals(runs);
+    dayKeys.add(toAppYmd(log.performedAt));
+    laps += totals.laps;
+    distanceMi += totals.distanceMi;
+    if (!biggestDay || totals.laps > biggestDay.laps) biggestDay = { at: log.performedAt, laps: totals.laps };
+    const seenToday = new Set<string>();
+    for (const run of runs) {
+      if (!run.name) continue;
+      const key = run.name.toLowerCase();
+      const stat = byName.get(key) ?? { name: run.name, laps: 0, days: 0, lastAt: log.performedAt };
+      stat.laps += run.laps;
+      if (!seenToday.has(key)) stat.days++;
+      seenToday.add(key);
+      if (stat.distanceMi === undefined && run.distanceMi !== undefined) stat.distanceMi = run.distanceMi;
+      byName.set(key, stat);
+    }
+  }
+  const runs = [...byName.values()].sort((a, b) => b.laps - a.laps || b.lastAt.getTime() - a.lastAt.getTime());
+  return { days: dayKeys.size, laps, distanceMi: Math.round(distanceMi * 10) / 10, biggestDay, runs };
 }

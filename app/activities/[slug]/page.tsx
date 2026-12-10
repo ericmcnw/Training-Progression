@@ -42,6 +42,8 @@ import { SPORT_LOG_CONFIG } from "@/app/routines/sportLogConfig";
 import { fuzzyDuplicateKey } from "@/lib/activity-spots";
 import { resolveChartRange } from "@/lib/activities/chart-range";
 import ChartRangePills from "@/app/activities/_shared/ChartRangePills";
+import SnowRunsSection from "./SnowRunsSection";
+import { SNOW_RUN_SPORTS, summarizeSnowRuns } from "@/lib/snow-runs";
 
 export const dynamic = "force-dynamic";
 
@@ -236,6 +238,14 @@ export default async function SportWorldPage(props: {
             defaultLens="bars"
           />
         </>
+      ) : null}
+
+      {SNOW_RUN_SPORTS.has(params.slug) ? (
+        <SnowRunsSection
+          title={`Runs — ${chartRangeTitle}`}
+          summary={summarizeSnowRuns(logs.filter((l) => l.performedAt >= chartCutoff))}
+          accent={accent}
+        />
       ) : null}
 
       {/* ── Per-sport metrics — People & Records (sports with a peopleStats spec) ── */}

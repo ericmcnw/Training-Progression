@@ -5,6 +5,11 @@ import { listKnownSnowRuns, type KnownSnowRun } from "@/app/log/sport-actions";
 import { inputStyle } from "@/app/routines/[id]/log/form-ui";
 import { snowRunsFromDrafts, snowRunTotals, type SnowRunDraft } from "@/lib/snow-runs";
 
+const lapsOf = (row: SnowRunDraft) => {
+  const n = Math.floor(Number(row.laps));
+  return Number.isFinite(n) && n >= 1 ? n : 1;
+};
+
 export default function SnowRunListField({
   sportSlug,
   value,
@@ -53,6 +58,10 @@ export default function SnowRunListField({
     update(index, { name, ...(fillDistance ? { distanceMi: String(match.distanceMi) } : {}) });
   }
 
+  function stepLaps(index: number, delta: number) {
+    update(index, { laps: String(Math.max(1, lapsOf(value[index]) + delta)) });
+  }
+
   return (
     <div style={wrap}>
       {value.map((row, i) => (
@@ -68,6 +77,7 @@ export default function SnowRunListField({
           />
           <div style={numbersRow}>
             <label style={numberCell}>
+              <span style={caption}>Miles</span>
               <input
                 type="number"
                 inputMode="decimal"
@@ -79,22 +89,36 @@ export default function SnowRunListField({
                 style={{ ...inputStyle, minWidth: 0 }}
                 aria-label={`Run ${i + 1} distance in miles`}
               />
-              <span style={unit}>mi</span>
             </label>
-            <label style={numberCell}>
-              <input
-                type="number"
-                inputMode="numeric"
-                min={1}
-                step={1}
-                placeholder="1"
-                value={row.laps}
-                onChange={(e) => update(i, { laps: e.target.value })}
-                style={{ ...inputStyle, minWidth: 0 }}
-                aria-label={`Run ${i + 1} laps`}
-              />
-              <span style={unit}>{row.laps.trim() === "1" || row.laps.trim() === "" ? "lap" : "laps"}</span>
-            </label>
+            <div style={numberCell}>
+              <span style={caption} aria-hidden>
+                Laps
+              </span>
+              <div style={stepper} role="group" aria-label={`Run ${i + 1} laps`}>
+                <button
+                  type="button"
+                  onClick={() => stepLaps(i, -1)}
+                  disabled={lapsOf(row) <= 1}
+                  style={stepBtn}
+                  aria-label="One fewer lap"
+                >
+                  −
+                </button>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  step={1}
+                  value={row.laps}
+                  onChange={(e) => update(i, { laps: e.target.value })}
+                  style={lapsInput}
+                  aria-label={`Run ${i + 1} laps`}
+                />
+                <button type="button" onClick={() => stepLaps(i, 1)} style={stepBtn} aria-label="One more lap">
+                  +
+                </button>
+              </div>
+            </div>
             <button
               type="button"
               onClick={() => onChange(value.filter((_, j) => j !== i))}
@@ -141,19 +165,29 @@ const card: CSSProperties = {
 };
 const numbersRow: CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) 44px",
+  gridTemplateColumns: "minmax(0, 1fr) auto 44px",
   gap: 6,
-  alignItems: "center",
+  alignItems: "end",
 };
-const numberCell: CSSProperties = { display: "flex", alignItems: "center", gap: 6, minWidth: 0 };
-const unit: CSSProperties = {
-  fontSize: 12,
-  fontWeight: 800,
-  opacity: 0.6,
-  textTransform: "none",
-  letterSpacing: 0,
-  minWidth: 26,
+const numberCell: CSSProperties = { display: "grid", gap: 4, minWidth: 0 };
+const caption: CSSProperties = {
+  fontSize: 11,
+  fontWeight: 900,
+  letterSpacing: 0.5,
+  textTransform: "uppercase",
+  opacity: 0.55,
 };
+const stepper: CSSProperties = { display: "flex", alignItems: "center", gap: 4 };
+const stepBtn: CSSProperties = {
+  width: 40,
+  padding: 0,
+  fontSize: 18,
+  fontWeight: 900,
+  lineHeight: 1,
+  borderRadius: 10,
+  background: "rgba(255,255,255,0.04)",
+};
+const lapsInput: CSSProperties = { ...inputStyle, width: 52, padding: "10px 4px", textAlign: "center" };
 const removeBtn: CSSProperties = {
   width: 44,
   padding: 0,
