@@ -24,7 +24,7 @@ import { getDomainGoals, frequencyChipFor } from "@/lib/activity-goals";
 import { buildSessionsChartData } from "@/lib/activities/sessions-chart";
 import { resolveChartRange } from "@/lib/activities/chart-range";
 import ChartRangePills from "@/app/activities/_shared/ChartRangePills";
-import { loadMobilityConsistency } from "@/lib/activities/mobility-consistency";
+import { buildMobilityConsistency, loadPainReadings } from "@/lib/activities/mobility-consistency";
 import MobilityConsistencyChart from "./MobilityConsistencyChart";
 
 export const dynamic = "force-dynamic";
@@ -78,7 +78,7 @@ export default async function MobilityWorldPage(props: {
   // Unbounded is intentional — the pulse strip's "All time" stat and
   // the "View all" recent-sessions expansion both need every log. At
   // single-user scale this is small enough to JS-filter in-memory.
-  const [allActiveRoutines, candidateLogs, domainGoals] = await Promise.all([
+  const [allActiveRoutines, candidateLogs, domainGoals, painReadings] = await Promise.all([
     prisma.routine.findMany({
       where: { isActive: true, isDeleted: false, isPlaceholder: false },
       select: { id: true, name: true, domain: true, kind: true, subtype: true },
@@ -108,6 +108,7 @@ export default async function MobilityWorldPage(props: {
     // Goals pointed at the mobility domain (incl. "Mobility 3×/week"
     // domain goals) — powers the header chip + Active Goals section.
     getDomainGoals("mobility"),
+    loadPainReadings({ weeks: chartWeeks, now }),
   ]);
 
   const mobilityRoutines = allActiveRoutines.filter(
@@ -153,10 +154,11 @@ export default async function MobilityWorldPage(props: {
   const chartHasData = chartData.series.some((s) =>
     s.weeklyValues.some((v) => v > 0)
   );
-  const consistency = await loadMobilityConsistency({
+  const consistency = buildMobilityConsistency({
     sessionDates: allLogs.map((l) => l.performedAt),
     weeks: chartWeeks,
     now,
+    readings: painReadings,
   });
   const consistencyHasData = consistency.weeks.some((w) => w.daysDone > 0) || consistency.pain.length > 0;
 

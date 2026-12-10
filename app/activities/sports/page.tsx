@@ -29,22 +29,24 @@ export default async function SportsDashboardPage(props: { searchParams?: Promis
   const { range: chartRange, weeks: chartWeeks, title: chartRangeTitle } = await resolveChartRange(Array.isArray(rawChart) ? rawChart[0] : rawChart);
   const windowLabel = windowLabelFor(chartRange);
   const meta = ACTIVITY_FAMILY_META["sports"];
-  const chartData = await loadSportsChartData(chartWeeks);
   const allSports = activitiesByFamily("sports");
 
   // Supporting training — routines tagged with supportsSports (the
   // Fingers/hangboard → climbing pattern). Grouped by sport for the
   // "Supporting Training" section below the chart.
-  const trainingRoutines = await prisma.routine.findMany({
-    where: {
-      isActive: true,
-      isDeleted: false,
-      isPlaceholder: false,
-      supportsSports: { isEmpty: false },
-    },
-    select: { id: true, name: true, kind: true, subtype: true, supportsSports: true },
-    orderBy: [{ name: "asc" }],
-  });
+  const [chartData, trainingRoutines] = await Promise.all([
+    loadSportsChartData(chartWeeks),
+    prisma.routine.findMany({
+      where: {
+        isActive: true,
+        isDeleted: false,
+        isPlaceholder: false,
+        supportsSports: { isEmpty: false },
+      },
+      select: { id: true, name: true, kind: true, subtype: true, supportsSports: true },
+      orderBy: [{ name: "asc" }],
+    }),
+  ]);
   const supportBySlug = new Map<string, Array<{ id: string; name: string }>>();
   for (const r of trainingRoutines) {
     for (const slug of r.supportsSports ?? []) {

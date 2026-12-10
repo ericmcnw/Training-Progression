@@ -27,25 +27,16 @@ export type MobilityConsistencyData = {
 const round1 = (v: number) => Math.round(v * 10) / 10;
 const avg = (values: number[]) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null);
 
-export async function loadMobilityConsistency(params: {
-  sessionDates: Date[];
-  weeks: number;
-  now?: Date;
-}): Promise<MobilityConsistencyData> {
-  const now = params.now ?? new Date();
+function firstWeekStartFor(weeks: number, now: Date) {
   const currentWeekStart = getWeekBoundsSunday(now).startYmd;
-  const firstWeekStart = addDaysYmd(currentWeekStart, -(params.weeks - 1) * 7);
+  return { currentWeekStart, firstWeekStart: addDaysYmd(currentWeekStart, -(weeks - 1) * 7) };
+}
 
-  const doneYmds = new Set(params.sessionDates.map((d) => toAppYmd(d)));
-  const weeks: ConsistencyWeek[] = [];
-  for (let i = 0; i < params.weeks; i++) {
-    const startYmd = addDaysYmd(firstWeekStart, i * 7);
-    const endYmd = addDaysYmd(startYmd, 6);
-    let daysDone = 0;
-    for (let d = 0; d < 7; d++) if (doneYmds.has(addDaysYmd(startYmd, d))) daysDone++;
-    weeks.push({ startYmd, endYmd, daysDone, isCurrent: startYmd === currentWeekStart });
-  }
+export type PainReadings = Awaited<ReturnType<typeof loadPainReadings>>;
 
+/** Independent of the session list, so pages can fetch it alongside their logs. */
+export async function loadPainReadings(params: { weeks: number; now: Date }) {
+  const { firstWeekStart } = firstWeekStartFor(params.weeks, params.now);
   const injuries = await prisma.activeInjury.findMany({
     where: { status: { not: "RESOLVED" } },
     select: { id: true, name: true, startedAt: true, zones: { select: { zoneId: true } } },
@@ -58,6 +49,27 @@ export async function loadMobilityConsistency(params: {
         select: { zoneId: true, level: true, loggedAt: true },
       })
     : [];
+  return { injuries, painLogs };
+}
+
+export function buildMobilityConsistency(params: {
+  sessionDates: Date[];
+  weeks: number;
+  now: Date;
+  readings: PainReadings;
+}): MobilityConsistencyData {
+  const { currentWeekStart, firstWeekStart } = firstWeekStartFor(params.weeks, params.now);
+  const { injuries, painLogs } = params.readings;
+
+  const doneYmds = new Set(params.sessionDates.map((d) => toAppYmd(d)));
+  const weeks: ConsistencyWeek[] = [];
+  for (let i = 0; i < params.weeks; i++) {
+    const startYmd = addDaysYmd(firstWeekStart, i * 7);
+    const endYmd = addDaysYmd(startYmd, 6);
+    let daysDone = 0;
+    for (let d = 0; d < 7; d++) if (doneYmds.has(addDaysYmd(startYmd, d))) daysDone++;
+    weeks.push({ startYmd, endYmd, daysDone, isCurrent: startYmd === currentWeekStart });
+  }
 
   const weekIndexOf = (ymd: string) => {
     const idx = Math.floor((Date.parse(`${ymd}T00:00:00Z`) - Date.parse(`${firstWeekStart}T00:00:00Z`)) / (7 * 86400000));

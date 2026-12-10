@@ -27,7 +27,8 @@ export default function MobilityConsistencyChart({
   const plotRef = useRef<HTMLDivElement | null>(null);
   const [hover, setHover] = useState<number | null>(null);
 
-  const painMax = Math.max(5, Math.ceil(Math.max(0, ...pain.flatMap((l) => l.weekly.filter((v): v is number => v !== null)))));
+  const painPeak = Math.max(0, ...pain.flatMap((l) => l.weekly.filter((v): v is number => v !== null)));
+  const painMax = Math.max(4, 2 * Math.ceil(painPeak / 2));
   const xPct = (i: number) => ((i + 0.5) / n) * 100;
   const yPct = (v: number) => (1 - v / painMax) * 100;
   const labelStride = n > 26 ? Math.ceil(n / 6) : n > 12 ? 4 : n > 6 ? 2 : 1;
@@ -71,7 +72,7 @@ export default function MobilityConsistencyChart({
         {pain.map((l) => (
           <span key={l.id} style={readoutItem}>
             <span style={{ ...legendSwatch, background: l.color }} aria-hidden />
-            {l.name} {l.weekly[focus] ?? "—"}
+            {l.name} {l.weekly[focus]?.toFixed(1) ?? "—"}
           </span>
         ))}
       </div>
@@ -158,6 +159,7 @@ export default function MobilityConsistencyChart({
           {pain.length > 0 ? (
             <>
               <span>{painMax}</span>
+              <span>{painMax / 2}</span>
               <span>0</span>
             </>
           ) : null}

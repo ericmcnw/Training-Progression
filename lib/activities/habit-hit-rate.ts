@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { addDaysYmd, toAppYmd, todayAppYmd } from "@/lib/dates";
+import { addDaysYmd, getAppDayRange, toAppYmd, todayAppYmd } from "@/lib/dates";
 import type { RoutineFrequencyUnit } from "@/generated/prisma";
 
 export type HabitHitRate = {
@@ -10,8 +10,6 @@ export type HabitHitRate = {
   windowNoun: string;
   hit: number;
   total: number;
-  /** Oldest → newest, the in-progress window only when already met. */
-  windows: Array<{ startYmd: string; endYmd: string; count: number; hit: boolean }>;
 };
 
 export type HabitHitRateData = {
@@ -29,6 +27,8 @@ type Goal = {
   createdAt: Date;
   routines: Array<{ routineId: string }>;
 };
+
+const UNIT_NOUN: Record<RoutineFrequencyUnit, string> = { DAY: "day", WEEK: "week", MONTH: "month" };
 
 function compactTargetLabel(goal: Goal): string {
   const { targetCount: c, targetInterval: k, targetUnit: u } = goal;
@@ -105,7 +105,7 @@ export async function loadHabitHitRates(params: {
   const countedIds = new Set(ids);
   for (const g of goalByRoutine.values()) for (const s of g.routines) countedIds.add(s.routineId);
   const logs = await prisma.routineLog.findMany({
-    where: { routineId: { in: [...countedIds] }, performedAt: { gte: new Date(`${addDaysYmd(rangeStart, -62)}T00:00:00.000Z`) } },
+    where: { routineId: { in: [...countedIds] }, performedAt: { gte: getAppDayRange(rangeStart).start } },
     select: { routineId: true, performedAt: true },
   });
   const ymdsByRoutine = new Map<string, Set<string>>();
@@ -148,10 +148,9 @@ export async function loadHabitHitRates(params: {
       routineId: routine.id,
       name: routine.name,
       targetLabel: compactTargetLabel(goal),
-      windowNoun: goal.targetUnit === "DAY" ? (goal.targetInterval === 1 ? "day" : "window") : goal.targetUnit === "WEEK" ? (goal.targetInterval === 1 ? "week" : "window") : (goal.targetInterval === 1 ? "month" : "window"),
+      windowNoun: goal.targetInterval === 1 ? UNIT_NOUN[goal.targetUnit] : "window",
       hit: windows.filter((w) => w.hit).length,
       total: windows.length,
-      windows,
     });
   }
 
@@ -164,7 +163,7 @@ export async function loadHabitHitRates(params: {
 function buildTakeaway(habits: HabitHitRate[]): string | null {
   if (habits.length === 0) return null;
   const totalWindows = habits.reduce((s, h) => s + h.total, 0);
-  if (totalWindows < 3) return "Too few finished weeks in this range to judge hit rates yet.";
+  if (totalWindows < 3) return "Too little history in this range to judge hit rates yet.";
   const pct = (h: HabitHitRate) => Math.round((h.hit / h.total) * 100);
   if (habits.length === 1) {
     const h = habits[0];
