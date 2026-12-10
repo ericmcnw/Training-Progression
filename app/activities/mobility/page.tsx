@@ -24,6 +24,8 @@ import { getDomainGoals, frequencyChipFor } from "@/lib/activity-goals";
 import { buildSessionsChartData } from "@/lib/activities/sessions-chart";
 import { resolveChartRange } from "@/lib/activities/chart-range";
 import ChartRangePills from "@/app/activities/_shared/ChartRangePills";
+import { loadMobilityConsistency } from "@/lib/activities/mobility-consistency";
+import MobilityConsistencyChart from "./MobilityConsistencyChart";
 
 export const dynamic = "force-dynamic";
 
@@ -151,6 +153,12 @@ export default async function MobilityWorldPage(props: {
   const chartHasData = chartData.series.some((s) =>
     s.weeklyValues.some((v) => v > 0)
   );
+  const consistency = await loadMobilityConsistency({
+    sessionDates: allLogs.map((l) => l.performedAt),
+    weeks: chartWeeks,
+    now,
+  });
+  const consistencyHasData = consistency.weeks.some((w) => w.daysDone > 0) || consistency.pain.length > 0;
 
   const recentCount = recentExpanded ? RECENT_MAX : RECENT_DEFAULT;
   const recentSessions = allLogs.slice(0, recentCount);
@@ -190,9 +198,13 @@ export default async function MobilityWorldPage(props: {
       {/* Per-chart range pill — only this chart responds to it. */}
       <ChartRangePills current={chartRange} hrefFor={(w) => buildHref(searchParams, { chart: w === "12w" ? undefined : w })} />
 
+      {consistencyHasData ? (
+        <MobilityConsistencyChart title={`Days with mobility — ${chartRangeTitle}`} data={consistency} />
+      ) : null}
+
       {chartHasData ? (
         <WeeklyBarChartWithSessions
-          title={`Sessions per Week — ${chartRangeTitle}`}
+          title={`Sessions per Week by Routine — ${chartRangeTitle}`}
           weekLabels={chartData.weekLabels}
           series={chartData.series}
           sessionsByWeek={chartData.sessionsByWeek}
