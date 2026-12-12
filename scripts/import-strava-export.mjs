@@ -9,6 +9,8 @@
 //   --profile=<key>      profileKey to own the rows (default "default")
 //   --enrich             on an adopted row, fill fields that are NULL today
 //                        (elevation, duration). Never overwrites a real value.
+//   --details-only       only fill stravaData on rows already imported; no
+//                        inserts, no adoptions
 //   --distance=auto|mi|km|m     override unit detection
 //   --elevation=auto|ft|m
 //   --date-tz=utc|local  how to read "Activity Date" (default utc, which is
@@ -19,11 +21,22 @@
 //   --since=YYYY-MM-DD   ignore activities before this date (app-local)
 //   --until=YYYY-MM-DD   ignore activities after this date
 //
-// Three outcomes per activity, which is what keeps re-runs from doubling:
-//   SKIP    stravaActivityId already on a row -> nothing to do
+// Outcomes per activity, which is what keeps re-runs from doubling:
+//   SKIP    stravaActivityId already on a row, detail already stored
+//   DETAIL  already imported, but stravaData is still empty -> fill it (and
+//           append the Strava description to the importer's own auto-note)
 //   ADOPT   a hand-logged row for the same day/type/distance exists -> stamp
 //           the id onto it so the next run sees SKIP
 //   INSERT  genuinely new -> create the row
+//
+// Snowboard and AlpineSki land on the snowboarding/skiing sport routines with
+// runs / vertical / distance in sportData.extras, never in distanceMi (which
+// would count ride miles as on-foot miles). Strava's "Elevation Gain" on a
+// snow day is the lift ride up; vertical is "Elevation Loss".
+//
+// Everything else goes in RoutineLog.stravaData, including what is derived
+// from the activity's GPX: a simplified route, mile splits for on-foot
+// activities, and individual runs split out of a snow day.
 //
 // Units are not guessed. Strava has shipped several shapes of activities.csv
 // and they disagree on km vs miles and metres vs feet, so the importer
@@ -31,8 +44,9 @@
 // refuses to write if it cannot work out the scale.
 
 import "dotenv/config";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, basename } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, basename, dirname } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
 import { PrismaClient } from "../generated/prisma/index.js";
 
@@ -42,6 +56,7 @@ const args = process.argv.slice(2);
 const target = args.find((a) => !a.startsWith("--"));
 const COMMIT = args.includes("--commit");
 const ENRICH = args.includes("--enrich");
+const DETAILS_ONLY = args.includes("--details-only");
 const flag = (name, fallback) => {
   const hit = args.find((a) => a.startsWith(`--${name}=`));
   return hit ? hit.slice(name.length + 3) : fallback;
@@ -63,6 +78,14 @@ if (!target) {
 const ENDURANCE_ROUTINE = "endurance-synthetic";
 const MI_PER_KM = 0.621371;
 const FT_PER_M = 3.28084;
+const M_PER_MI = 1609.344;
+const MPH_PER_MPS = 2.23694;
+const ROUTE_POINTS = 300;
+
+const SNOW_TYPES = {
+  snowboard: { routineId: "sports-snowboarding-synthetic", sport: "snowboarding" },
+  alpineski: { routineId: "sports-skiing-synthetic", sport: "skiing" },
+};
 
 // ---------------------------------------------------------------- csv
 
@@ -191,6 +214,173 @@ function parseStravaDate(raw) {
 const ymdInTz = (date, tz) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 
+// ---------------------------------------------------------------- gpx
+
+/** Strava ships .gpx (sometimes gzipped); FIT/TCX uploads are skipped. */
+function readTrack(file) {
+  if (!file || !existsSync(file)) return null;
+  let xml;
+  if (/\.gpx$/i.test(file)) xml = readFileSync(file, "utf8");
+  else if (/\.gpx\.gz$/i.test(file)) xml = gunzipSync(readFileSync(file)).toString("utf8");
+  else return null;
+  const pts = [];
+  const re = /<trkpt\b([^>]*)>([\s\S]*?)<\/trkpt>/g;
+  let m;
+  while ((m = re.exec(xml))) {
+    const lat = /lat="([-\d.]+)"/.exec(m[1]);
+    const lon = /lon="([-\d.]+)"/.exec(m[1]);
+    const ele = /<ele>([-\d.]+)<\/ele>/.exec(m[2]);
+    const time = /<time>([^<]+)<\/time>/.exec(m[2]);
+    if (!lat || !lon) continue;
+    pts.push({ lat: +lat[1], lon: +lon[1], ele: ele ? +ele[1] : null, t: time ? Date.parse(time[1]) / 1000 : null });
+  }
+  return pts.length >= 2 ? pts : null;
+}
+
+function haversineM(a, b) {
+  const rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad;
+  const dLon = (b.lon - a.lon) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.sqrt(h));
+}
+
+const round = (v, places) => Math.round(v * 10 ** places) / 10 ** places;
+
+/** GPS altitude jitters by metres point to point; a ±2-point mean keeps
+ *  per-mile gain and run detection from counting noise as climbing. */
+function smoothElevation(pts) {
+  return pts.map((_, i) => {
+    let sum = 0, n = 0;
+    for (let j = Math.max(0, i - 2); j <= Math.min(pts.length - 1, i + 2); j++) {
+      if (pts[j].ele != null) { sum += pts[j].ele; n++; }
+    }
+    return n ? sum / n : null;
+  });
+}
+
+function climbBetween(ele, a, b) {
+  let gain = 0, loss = 0;
+  for (let i = a + 1; i <= b; i++) {
+    if (ele[i] == null || ele[i - 1] == null) continue;
+    const d = ele[i] - ele[i - 1];
+    if (d > 0) gain += d; else loss -= d;
+  }
+  return { gainFt: Math.round(gain * FT_PER_M), lossFt: Math.round(loss * FT_PER_M) };
+}
+
+/** Standing still, GPS wanders ~0.5 m/s point to point; a 4-point span
+ *  averages that out before the moving test. */
+function movingSecBetween(pts, cum, a, b) {
+  let sec = 0;
+  for (let i = a + 1; i <= b; i++) {
+    const dt = pts[i].t != null && pts[i - 1].t != null ? pts[i].t - pts[i - 1].t : 0;
+    if (dt <= 0) continue;
+    const lo = Math.max(0, i - 2), hi = Math.min(pts.length - 1, i + 2);
+    const span = pts[hi].t != null && pts[lo].t != null ? pts[hi].t - pts[lo].t : 0;
+    const mps = span > 0 ? (cum[hi] - cum[lo]) / span : 0;
+    if (mps >= 0.6) sec += dt;
+  }
+  return sec;
+}
+
+/** Top speed over a 4-point span so a single GPS jump can't post 90 mph. */
+function topMphBetween(pts, cum, a, b) {
+  let top = 0;
+  for (let i = Math.max(a, 2); i <= Math.min(b, pts.length - 3); i++) {
+    const t0 = pts[i - 2].t, t1 = pts[i + 2].t;
+    if (t0 == null || t1 == null || t1 <= t0) continue;
+    const mph = ((cum[i + 2] - cum[i - 2]) / (t1 - t0)) * MPH_PER_MPS;
+    if (mph < 80 && mph > top) top = mph;
+  }
+  return top ? round(top, 1) : null;
+}
+
+/** Descents of at least 150 ft between lift rides, found with 30 m of
+ *  hysteresis so a flat traverse or a short uphill skate doesn't split a run. */
+function snowRuns(pts, cum, ele) {
+  const H = 30, MIN_DROP = 45;
+  const runs = [];
+  let peak = -1, trough = -1, descending = false;
+  const close = () => {
+    if (peak >= 0 && trough > peak && ele[peak] - ele[trough] >= MIN_DROP) {
+      const sec = pts[trough].t != null && pts[peak].t != null ? Math.round(pts[trough].t - pts[peak].t) : null;
+      runs.push({
+        startSec: pts[peak].t != null && pts[0].t != null ? Math.round(pts[peak].t - pts[0].t) : null,
+        sec,
+        verticalFt: Math.round((ele[peak] - ele[trough]) * FT_PER_M),
+        distanceMi: round((cum[trough] - cum[peak]) / M_PER_MI, 2),
+        topMph: topMphBetween(pts, cum, peak, trough),
+      });
+    }
+  };
+  for (let i = 0; i < pts.length; i++) {
+    if (ele[i] == null) continue;
+    if (!descending) {
+      if (peak < 0 || ele[i] > ele[peak]) peak = i;
+      else if (ele[i] <= ele[peak] - H) { descending = true; trough = i; }
+    } else if (ele[i] < ele[trough]) {
+      trough = i;
+    } else if (ele[i] >= ele[trough] + H) {
+      close();
+      descending = false;
+      peak = i;
+      trough = -1;
+    }
+  }
+  if (descending) close();
+  return runs;
+}
+
+/** officialM: Strava's own distance. Raw GPS jitter reads a few percent long,
+ *  so on-foot tracks are scaled to it and the splits add up to the real total. */
+function analyzeTrack(pts, isSnow, officialM, officialMovingSec) {
+  let cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + haversineM(pts[i - 1], pts[i]));
+  if (!isSnow && officialM > 0 && cum[cum.length - 1] > 0) {
+    const k = officialM / cum[cum.length - 1];
+    cum = cum.map((c) => c * k);
+  }
+  const total = cum[cum.length - 1];
+  const ele = smoothElevation(pts);
+
+  const route = [];
+  const step = Math.max(total / ROUTE_POINTS, 5);
+  let next = 0;
+  for (let i = 0; i < pts.length; i++) {
+    if (cum[i] < next && i !== pts.length - 1) continue;
+    route.push([round(pts[i].lat, 5), round(pts[i].lon, 5), ele[i] == null ? null : Math.round(ele[i] * FT_PER_M)]);
+    next = cum[i] + step;
+  }
+
+  const out = { trackPoints: pts.length, route };
+  if (isSnow) {
+    out.snowRuns = snowRuns(pts, cum, ele);
+    return out;
+  }
+
+  const splits = [];
+  let start = 0, mark = M_PER_MI;
+  const split = (a, b) => ({
+    mi: round((cum[b] - cum[a]) / M_PER_MI, 2),
+    movingSec: movingSecBetween(pts, cum, a, b),
+    ...climbBetween(ele, a, b),
+  });
+  for (let i = 1; i < pts.length; i++) {
+    while (cum[i] >= mark) {
+      splits.push(split(start, i));
+      start = i;
+      mark += M_PER_MI;
+    }
+  }
+  if ((total - cum[start]) / M_PER_MI >= 0.05) splits.push(split(start, pts.length - 1));
+  const rawMoving = splits.reduce((a, x) => a + x.movingSec, 0);
+  const k = officialMovingSec > 0 && rawMoving > 0 ? officialMovingSec / rawMoving : 1;
+  for (const x of splits) x.movingSec = Math.round(x.movingSec * k);
+  if (splits.length) out.splits = splits;
+  return out;
+}
+
 // ---------------------------------------------------------------- types
 
 // Strava has one "Run" and one "Swim"; this app splits each into six and three.
@@ -303,7 +493,35 @@ for (const r of dbRows) {
   if (!dbByDay.has(day)) dbByDay.set(day, []);
   dbByDay.get(day).push(r);
 }
-const alreadyStamped = new Set(dbRows.map((r) => r.stravaActivityId).filter(Boolean));
+const stampedRows = await prisma.$queryRawUnsafe(
+  `SELECT id, "stravaActivityId", notes, ("stravaData" IS NOT NULL) AS "hasDetail"
+   FROM "RoutineLog" WHERE "profileKey" = $1 AND "stravaActivityId" IS NOT NULL`, PROFILE);
+const stampedById = new Map(stampedRows.map((r) => [r.stravaActivityId, r]));
+
+const snowRoutineIds = Object.values(SNOW_TYPES).map((t) => t.routineId);
+const existingSnowRoutines = new Set((await prisma.$queryRawUnsafe(
+  `SELECT id FROM "Routine" WHERE id = ANY($1::text[])`, snowRoutineIds)).map((r) => r.id));
+const snowRows = await prisma.$queryRawUnsafe(
+  `SELECT id, "routineId", "performedAt", "durationSec", "sportData", "stravaActivityId"
+   FROM "RoutineLog" WHERE "profileKey" = $1 AND "routineId" = ANY($2::text[])`, PROFILE, snowRoutineIds);
+const snowByDay = new Map();
+for (const r of snowRows) {
+  const day = ymdInTz(r.performedAt, TZ);
+  if (!snowByDay.has(day)) snowByDay.set(day, []);
+  snowByDay.get(day).push(r);
+}
+const snowSpots = await prisma.$queryRawUnsafe(
+  `SELECT id, name, latitude, longitude FROM "ActivitySpot"
+   WHERE "activitySlug" IN ('snowboarding', 'skiing') AND latitude IS NOT NULL AND longitude IS NOT NULL`);
+function nearestSnowSpot(start) {
+  if (!start) return null;
+  let best = null;
+  for (const sp of snowSpots) {
+    const d = haversineM({ lat: start[0], lon: start[1] }, { lat: sp.latitude, lon: sp.longitude });
+    if (d <= 8000 && (!best || d < best.d)) best = { ...sp, d };
+  }
+  return best;
+}
 
 const families = await prisma.$queryRawUnsafe(`SELECT id, "familyId" FROM "ActivityType"`);
 const familyOf = new Map(families.map((f) => [f.id, f.familyId]));
@@ -344,6 +562,82 @@ const nz = (v) => (v == null || v === 0 ? null : v);
 const toMi = (raw) => nz(raw == null ? null : Math.round(raw * dist.factor * 100) / 100);
 const toFt = (raw) => nz(raw == null || elev.factor == null ? null : Math.round(raw * elev.factor));
 
+// The detail block of activities.csv is SI throughout (m, m/s, s). Distance and
+// elevation gain are calibrated above; these ride on the same elevation factor.
+const col = (...aliases) => columnsFor(header, aliases)[0];
+const DETAIL_COLS = {
+  description: col("Activity Description", "description"),
+  privateNote: col("Activity Private Note", "private_note"),
+  gear: col("Activity Gear", "gear"),
+  file: col("Filename", "filename"),
+  maxSpeed: col("Max Speed", "max_speed"),
+  avgSpeed: col("Average Speed", "average_speed"),
+  elevLoss: col("Elevation Loss"),
+  elevLow: col("Elevation Low", "elev_low"),
+  elevHigh: col("Elevation High", "elev_high"),
+  maxGrade: col("Max Grade"),
+  steps: col("Total Steps"),
+  rpe: col("Perceived Exertion"),
+  gradeAdjusted: col("Grade Adjusted Distance"),
+  runs: col("Number of Runs"),
+  uphillSec: col("Uphill Time"),
+  downhillSec: col("Downhill Time"),
+  otherSec: col("Other Time"),
+  downhillDist: col("Downhill Distance"),
+};
+const moving = movCols[movCols.length - 1];
+const elapsed = elapCols[elapCols.length - 1];
+const exportDir = dirname(csvPath);
+
+const cellNum = (r, i) => (i === undefined || String(r.cells[i] ?? "").trim() === "" ? null : num(r.cells[i]));
+const cellText = (r, i) => (i === undefined ? null : String(r.cells[i] ?? "").trim() || null);
+const metresToMi = (m) => nz(m == null ? null : round(m / M_PER_MI, 2));
+const metresToFt = (m) => (m == null || elev.factor == null ? null : Math.round(m * elev.factor));
+
+let tracksRead = 0, tracksMissing = 0;
+function stravaDetails(r, isSnow) {
+  const n = (k) => cellNum(r, DETAIL_COLS[k]);
+  const mph = (v) => nz(v == null ? null : round(v * MPH_PER_MPS, 1));
+  const out = {
+    v: 1,
+    name: r.name || null,
+    type: r.rawType,
+    description: cellText(r, DETAIL_COLS.description),
+    privateNote: cellText(r, DETAIL_COLS.privateNote),
+    gear: cellText(r, DETAIL_COLS.gear),
+    movingSec: nz(cellNum(r, moving)),
+    elapsedSec: nz(cellNum(r, elapsed)),
+    maxSpeedMph: mph(n("maxSpeed")),
+    avgSpeedMph: mph(n("avgSpeed")),
+    elevLossFt: nz(metresToFt(n("elevLoss"))),
+    elevHighFt: metresToFt(n("elevHigh")),
+    elevLowFt: metresToFt(n("elevLow")),
+    maxGradePct: nz(n("maxGrade")),
+    steps: nz(n("steps")),
+    perceivedExertion: nz(n("rpe")),
+    gradeAdjustedMi: metresToMi(n("gradeAdjusted")),
+  };
+  if (isSnow) {
+    out.snow = Object.fromEntries(Object.entries({
+      runs: nz(n("runs")),
+      verticalFt: out.elevLossFt,
+      downhillMi: metresToMi(n("downhillDist")),
+      downhillSec: nz(n("downhillSec")),
+      uphillSec: nz(n("uphillSec")),
+      otherSec: nz(n("otherSec")),
+    }).filter(([, v]) => v != null));
+  }
+  const rel = cellText(r, DETAIL_COLS.file);
+  const pts = rel ? readTrack(join(exportDir, rel)) : null;
+  const officialMi = toMi(num(r.cells[dist.col]));
+  if (pts) { tracksRead++; Object.assign(out, analyzeTrack(pts, isSnow, officialMi ? officialMi * M_PER_MI : 0, out.movingSec ?? 0)); out.start = [round(pts[0].lat, 4), round(pts[0].lon, 4)]; }
+  else if (rel) tracksMissing++;
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v != null));
+}
+
+const autoNote = (name) => (name ? `Imported from Strava: ${name}` : "Imported from Strava");
+const noteWith = (name, description) => (description ? `${autoNote(name)}\n\n${description}` : autoNote(name));
+
 const decisions = [];
 // A hand-logged row can only be adopted once per run: two Strava activities on
 // the same day at the same distance would otherwise both stamp it, and the
@@ -351,15 +645,39 @@ const decisions = [];
 const claimed = new Set();
 for (const r of parsed) {
   const typeKey = norm(r.rawType);
+  const snow = SNOW_TYPES[typeKey] ?? null;
   const activityTypeId = TYPE_MAP[typeKey];
-  if (activityTypeId === undefined) { decisions.push({ r, kind: "UNMAPPED", why: `unknown Strava type "${r.rawType}"` }); continue; }
-  if (activityTypeId === null) { decisions.push({ r, kind: "IGNORED", why: `"${r.rawType}" is not an endurance type here` }); continue; }
+  if (!snow && activityTypeId === undefined) { decisions.push({ r, kind: "UNMAPPED", why: `unknown Strava type "${r.rawType}"` }); continue; }
+  if (!snow && activityTypeId === null) { decisions.push({ r, kind: "IGNORED", why: `"${r.rawType}" is not an endurance type here` }); continue; }
+  if (snow && !existingSnowRoutines.has(snow.routineId)) { decisions.push({ r, kind: "IGNORED", why: `add ${snow.sport} as a sport in the app first` }); continue; }
 
   const rangeDay = ymdInTz(r.date, TZ);
   if (SINCE && rangeDay < SINCE) { decisions.push({ r, kind: "OUT_OF_RANGE", why: "before --since=" + SINCE }); continue; }
   if (UNTIL && rangeDay > UNTIL) { decisions.push({ r, kind: "OUT_OF_RANGE", why: "after --until=" + UNTIL }); continue; }
 
-  if (alreadyStamped.has(r.id)) { decisions.push({ r, kind: "SKIP", why: "already imported" }); continue; }
+  const stamped = stampedById.get(r.id);
+  if (stamped) {
+    if (stamped.hasDetail) decisions.push({ r, kind: "SKIP", why: "already imported" });
+    else decisions.push({ r, kind: "DETAIL", match: stamped, details: stravaDetails(r, !!snow) });
+    continue;
+  }
+
+  if (snow) {
+    const day = ymdInTz(r.date, TZ);
+    const details = stravaDetails(r, true);
+    const gpsRuns = details.snowRuns ?? [];
+    const extras = Object.fromEntries(Object.entries({
+      runs: details.snow?.runs ?? (gpsRuns.length || null),
+      verticalFt: details.snow?.verticalFt ?? (gpsRuns.reduce((a, x) => a + x.verticalFt, 0) || null),
+      distanceMi: toMi(num(r.cells[dist.col])),
+    }).filter(([, v]) => v != null));
+    const spot = nearestSnowSpot(details.start);
+    const row = { snow, day, extras, sec: details.elapsedSec ?? null, spot };
+    const match = (snowByDay.get(day) ?? []).find((e) => e.routineId === snow.routineId && !e.stravaActivityId && !claimed.has(e.id));
+    if (match) { claimed.add(match.id); decisions.push({ r, kind: "ADOPT", row, match, details, isSnow: true }); }
+    else decisions.push({ r, kind: "INSERT", row, details, isSnow: true });
+    continue;
+  }
 
   const mi = toMi(num(r.cells[dist.col]));
   const ft = elev.col == null ? null : toFt(num(r.cells[elev.col]));
@@ -375,23 +693,42 @@ for (const r of parsed) {
     .sort((a, b) => a.delta - b.delta);
 
   const row = { activityTypeId, mi, ft, sec, day };
+  const details = stravaDetails(r, false);
   if (candidates.length) {
     claimed.add(candidates[0].e.id);
-    decisions.push({ r, kind: "ADOPT", row, match: candidates[0].e, delta: candidates[0].delta });
+    decisions.push({ r, kind: "ADOPT", row, match: candidates[0].e, delta: candidates[0].delta, details });
   }
-  else decisions.push({ r, kind: "INSERT", row });
+  else decisions.push({ r, kind: "INSERT", row, details });
 }
 
 const by = (k) => decisions.filter((d) => d.kind === k);
 const pad = (s, n) => String(s ?? "").padEnd(n).slice(0, n);
 
-for (const kind of ["INSERT", "ADOPT", "SKIP", "IGNORED", "UNMAPPED", "OUT_OF_RANGE"]) {
+const snowLine = (d) => {
+  const e = d.row.extras;
+  const gps = d.details.snowRuns ? ` · ${d.details.snowRuns.length} runs in the GPS track` : "";
+  return `${e.runs ?? "-"} runs ${e.verticalFt ?? "-"}ft ${e.distanceMi ?? "-"}mi${gps}${d.row.spot ? ` @ ${d.row.spot.name}` : ""}`;
+};
+const detailLine = (x) => [
+  x.route ? `route ${x.route.length}pts` : null,
+  x.splits ? `${x.splits.length} splits` : null,
+  x.snowRuns ? `${x.snowRuns.length} snow runs` : null,
+  x.steps ? `${x.steps} steps` : null,
+  x.perceivedExertion ? `RPE ${x.perceivedExertion}` : null,
+  x.description ? "description" : null,
+].filter(Boolean).join(", ");
+
+for (const kind of ["INSERT", "ADOPT", "DETAIL", "SKIP", "IGNORED", "UNMAPPED", "OUT_OF_RANGE"]) {
   const list = by(kind);
   if (!list.length) continue;
   console.log(`\n--- ${kind}  (${list.length})`);
-  for (const d of list.slice(0, kind === "INSERT" || kind === "ADOPT" ? 400 : 12)) {
+  for (const d of list.slice(0, kind === "INSERT" || kind === "ADOPT" ? 400 : kind === "DETAIL" ? 8 : 12)) {
     const base = `  ${ymdInTz(d.r.date, TZ)}  ${pad(d.r.rawType, 10)} ${pad(d.r.name, 28)}`;
-    if (kind === "ADOPT") {
+    if (d.isSnow) {
+      console.log(`${base} ${snowLine(d)}  -> ${d.row.snow.sport}${kind === "ADOPT" ? ` (existing ${d.match.id})` : ""}`);
+    } else if (kind === "DETAIL") {
+      console.log(`${base}  ${detailLine(d.details)}`);
+    } else if (kind === "ADOPT") {
       const fills = [];
       if (d.match.elevationGainFt == null && d.row.ft != null) fills.push(`elev=${d.row.ft}ft`);
       if (d.match.durationSec == null && d.row.sec != null) fills.push(`dur=${d.row.sec}s`);
@@ -402,17 +739,22 @@ for (const kind of ["INSERT", "ADOPT", "SKIP", "IGNORED", "UNMAPPED", "OUT_OF_RA
       console.log(`${base}  ${d.why}`);
     }
   }
-  if (list.length > (kind === "INSERT" || kind === "ADOPT" ? 400 : 12)) console.log(`  ... and ${list.length - (kind === "INSERT" || kind === "ADOPT" ? 400 : 12)} more`);
+  const shown = kind === "INSERT" || kind === "ADOPT" ? 400 : kind === "DETAIL" ? 8 : 12;
+  if (list.length > shown) console.log(`  ... and ${list.length - shown} more`);
 }
 
-const inserts = by("INSERT");
-const adopts = by("ADOPT");
-const totalMi = inserts.reduce((a, d) => a + (d.row.mi ?? 0), 0);
+const inserts = DETAILS_ONLY ? [] : by("INSERT");
+const adopts = DETAILS_ONLY ? [] : by("ADOPT");
+const detailFills = by("DETAIL");
+const totalMi = inserts.filter((d) => !d.isSnow).reduce((a, d) => a + (d.row.mi ?? 0), 0);
 
-console.log(`\n=== summary ===`);
+console.log(`\n=== summary ===${DETAILS_ONLY ? "  (--details-only: inserts and adoptions listed above will not be written)" : ""}`);
 console.log(`  insert ${inserts.length} new rows  (${totalMi.toFixed(1)} mi)`);
 console.log(`  adopt  ${adopts.length} existing hand-logged rows${ENRICH ? " (filling null fields)" : ""}`);
+console.log(`  detail ${detailFills.length} already-imported rows getting stravaData`);
+console.log(`  snow   ${inserts.filter((d) => d.isSnow).length} new + ${adopts.filter((d) => d.isSnow).length} adopted snow days`);
 console.log(`  skip   ${by("SKIP").length} already imported`);
+console.log(`  gps    ${tracksRead} tracks read${tracksMissing ? `, ${tracksMissing} listed but not readable (missing, FIT or TCX)` : ""}`);
 console.log(`  ignore ${by("IGNORED").length} non-endurance  ·  ${by("UNMAPPED").length} unmapped type`);
 console.log(`  range  ${by("OUT_OF_RANGE").length} outside ${SINCE ?? "-inf"} .. ${UNTIL ?? "+inf"}`);
 
@@ -429,42 +771,84 @@ let wrote = 0, stamped = 0, filled = 0;
 // One statement per activity over a remote connection blows through Prisma's
 // 5s interactive-transaction default long before the rows run out.
 const TX_OPTS = { timeout: 180_000, maxWait: 20_000 };
+let detailed = 0;
 await prisma.$transaction(async (tx) => {
+  const setDetail = (id, details) =>
+    tx.$executeRawUnsafe(`UPDATE "RoutineLog" SET "stravaData" = $1::jsonb WHERE id = $2 AND "stravaData" IS NULL`, JSON.stringify(details), id);
+
+  for (const d of detailFills) {
+    await setDetail(d.match.id, d.details);
+    // Only the importer's own auto-note is extended; anything typed stays as-is.
+    if (d.details.description && d.match.notes === autoNote(d.r.name)) {
+      await tx.$executeRawUnsafe(`UPDATE "RoutineLog" SET notes = $1 WHERE id = $2`, noteWith(d.r.name, d.details.description), d.match.id);
+    }
+    detailed++;
+  }
+
   for (const d of adopts) {
     await tx.$executeRawUnsafe(`UPDATE "RoutineLog" SET "stravaActivityId" = $1 WHERE id = $2`, d.r.id, d.match.id);
+    await setDetail(d.match.id, d.details);
     stamped++;
     if (!ENRICH) continue;
     const sets = [];
     const vals = [];
-    if (d.match.elevationGainFt == null && d.row.ft != null) { sets.push(`"elevationGainFt" = $${vals.length + 1}`); vals.push(d.row.ft); }
+    if (d.isSnow) {
+      const sd = d.match.sportData && typeof d.match.sportData === "object" ? d.match.sportData : { sport: d.row.snow.sport };
+      const had = sd.extras && typeof sd.extras === "object" ? sd.extras : {};
+      const extras = { ...d.row.extras, ...had };
+      if (JSON.stringify(extras) !== JSON.stringify(had)) { sets.push(`"sportData" = $${vals.length + 1}::jsonb`); vals.push(JSON.stringify({ ...sd, extras })); }
+    } else if (d.match.elevationGainFt == null && d.row.ft != null) { sets.push(`"elevationGainFt" = $${vals.length + 1}`); vals.push(d.row.ft); }
     if (d.match.durationSec == null && d.row.sec != null) { sets.push(`"durationSec" = $${vals.length + 1}`); vals.push(d.row.sec); }
     if (!sets.length) continue;
     await tx.$executeRawUnsafe(`UPDATE "RoutineLog" SET ${sets.join(", ")} WHERE id = $${vals.length + 1}`, ...vals, d.match.id);
     filled++;
   }
+
   for (const d of inserts) {
-    const note = d.r.name ? `Imported from Strava: ${d.r.name}` : "Imported from Strava";
-    await tx.$executeRawUnsafe(
-      `INSERT INTO "RoutineLog"
-        (id, "routineId", "performedAt", notes, "durationSec", "distanceMi", "elevationGainFt",
-         "activityTypeId", "stravaActivityId", "profileKey", "createdAt")
-       VALUES ($1,$2,$3::timestamp,$4,$5,$6,$7,$8,$9,$10,NOW())`,
-      `strava_${d.r.id}_${randomUUID().slice(0, 8)}`,
-      ENDURANCE_ROUTINE,
-      d.r.date.toISOString(),
-      note,
-      d.row.sec,
-      d.row.mi,
-      d.row.ft,
-      d.row.activityTypeId,
-      d.r.id,
-      PROFILE,
-    );
+    const id = `strava_${d.r.id}_${randomUUID().slice(0, 8)}`;
+    const note = noteWith(d.r.name, d.details.description);
+    if (d.isSnow) {
+      await tx.$executeRawUnsafe(
+        `INSERT INTO "RoutineLog"
+          (id, "routineId", "performedAt", notes, "durationSec", "sportData", "activitySpotId", location,
+           "stravaActivityId", "stravaData", "profileKey", "createdAt")
+         VALUES ($1,$2,$3::timestamp,$4,$5,$6::jsonb,$7,$8,$9,$10::jsonb,$11,NOW())`,
+        id,
+        d.row.snow.routineId,
+        d.r.date.toISOString(),
+        note,
+        d.row.sec,
+        JSON.stringify({ sport: d.row.snow.sport, sessionType: "resort", extras: d.row.extras }),
+        d.row.spot?.id ?? null,
+        d.row.spot?.name ?? null,
+        d.r.id,
+        JSON.stringify(d.details),
+        PROFILE,
+      );
+    } else {
+      await tx.$executeRawUnsafe(
+        `INSERT INTO "RoutineLog"
+          (id, "routineId", "performedAt", notes, "durationSec", "distanceMi", "elevationGainFt",
+           "activityTypeId", "stravaActivityId", "stravaData", "profileKey", "createdAt")
+         VALUES ($1,$2,$3::timestamp,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,NOW())`,
+        id,
+        ENDURANCE_ROUTINE,
+        d.r.date.toISOString(),
+        note,
+        d.row.sec,
+        d.row.mi,
+        d.row.ft,
+        d.row.activityTypeId,
+        d.r.id,
+        JSON.stringify(d.details),
+        PROFILE,
+      );
+    }
     wrote++;
   }
 }, TX_OPTS);
 
-console.log(`\nWROTE: ${wrote} inserted, ${stamped} adopted${ENRICH ? `, ${filled} enriched` : ""}.`);
+console.log(`\nWROTE: ${wrote} inserted, ${stamped} adopted${ENRICH ? `, ${filled} enriched` : ""}, ${detailed} given Strava detail.`);
 if (wrote + stamped > 0) {
   console.log(`Re-run the same command to confirm it reports 0 INSERT and ${wrote + stamped} more SKIP.`);
 }
