@@ -17,6 +17,8 @@ import { climbOutcomeColor, climbOutcomeBg, climbOutcomeLabel } from "@/lib/clim
 import type { ClimbOutcome, ClimbGradeSystem } from "@/lib/climb-types";
 import type { LogSummaryData } from "@/lib/log-summary";
 import WeatherBadge from "@/app/components/WeatherBadge";
+import StravaPanels from "@/app/components/StravaPanels";
+import { contentPad, extrasGrid, panel, panelHeader, statCard, statLabel, statSub, statValue } from "@/app/components/log-summary-styles";
 import { gearTypeMeta } from "@/lib/gear-types";
 import { SNOW_RUN_SPORTS, SNOW_TOTAL_KEYS, formatVerticalFt, snowDayTotals, type SnowRun } from "@/lib/snow-runs";
 import { SPORT_LOG_CONFIG } from "@/app/routines/sportLogConfig";
@@ -229,6 +231,16 @@ export default function RoutineLogSummary({ data }: { data: LogSummaryData }) {
           )}
         </div>
       </section>
+
+      {data.strava ? (
+        <StravaPanels
+          strava={data.strava}
+          isSnow={data.sportData?.kind === "generic-sport" && SNOW_RUN_SPORTS.has(data.sportData.sport)}
+          distanceMi={data.distanceMi}
+          gainFt={data.elevationGainFt}
+          notes={data.notes}
+        />
+      ) : null}
 
       {/* Backpacking trip rollup — shown on every day-log of a trip, so
           opening any day surfaces the whole trip: per-day miles table,
@@ -449,57 +461,11 @@ export default function RoutineLogSummary({ data }: { data: LogSummaryData }) {
   );
 }
 
-const panel: React.CSSProperties = {
-  border: "1px solid rgba(128,128,128,0.35)",
-  borderRadius: 12,
-  overflow: "hidden",
-};
-
-const panelHeader: React.CSSProperties = {
-  padding: "10px 14px",
-  background: "rgba(128,128,128,0.14)",
-  borderBottom: "1px solid rgba(128,128,128,0.25)",
-  fontWeight: 900,
-  fontSize: 12,
-  letterSpacing: 0.3,
-};
-
-const contentPad: React.CSSProperties = {
-  padding: 14,
-};
-
 const summaryGrid: React.CSSProperties = {
   padding: 14,
   display: "grid",
   gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
   gap: 10,
-};
-
-const statCard: React.CSSProperties = {
-  border: "1px solid rgba(128,128,128,0.3)",
-  borderRadius: 10,
-  padding: 12,
-  background: "rgba(128,128,128,0.05)",
-};
-
-const statLabel: React.CSSProperties = {
-  fontSize: 11,
-  fontWeight: 800,
-  opacity: 0.72,
-  textTransform: "uppercase",
-};
-
-const statValue: React.CSSProperties = {
-  marginTop: 6,
-  fontSize: 18,
-  fontWeight: 900,
-};
-
-const statSub: React.CSSProperties = {
-  marginTop: 2,
-  fontSize: 11,
-  fontWeight: 700,
-  opacity: 0.65,
 };
 
 const itemCard: React.CSSProperties = {
@@ -1025,8 +991,3 @@ const golfHoleClub: React.CSSProperties = {
   whiteSpace: "nowrap",
 };
 
-const extrasGrid: React.CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
-  gap: 8,
-};

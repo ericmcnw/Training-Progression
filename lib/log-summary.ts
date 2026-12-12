@@ -17,6 +17,7 @@ import { getRoutineDisplayName } from "@/lib/routine-display";
 import { coerceWeatherSnapshot, type WeatherSnapshot } from "@/lib/weather";
 import { toAppYmd } from "@/lib/dates";
 import { parsePoolSwimData, type PoolSwimData } from "@/lib/pool-swim";
+import { parseStravaData, type StravaDetail } from "@/lib/strava-data";
 
 const GRAMS_PER_OZ = 28.349523125;
 const GRAMS_PER_LB = 453.59237;
@@ -183,6 +184,8 @@ export type LogSummaryData = {
   /** ActivitySpot link — name + region for the detail-page heading
    *  when the Spot Picker was used at log time. */
   spot: LogSummarySpot | null;
+  /** What the Strava import knows beyond the columns. null for hand logs. */
+  strava: StravaDetail | null;
   metrics: LogSummaryMetric[];
   hasSessionMetricValues: boolean;
   climbAttempts: LogSummaryClimbAttempt[];
@@ -406,6 +409,7 @@ export async function getLogSummaryData(logId: string): Promise<LogSummaryData |
       // mode, surfing wave count, etc.). Discriminated by `sport`.
       // See RoutineLog.sportData in prisma/schema.prisma for shape.
       sportData: true,
+      stravaData: true,
       // Gear linked to this log (footwear etc.) for the detail's gear line.
       gearLinks: { select: { gear: { select: { type: true, name: true } } } },
       // Parent backpacking trip (if this is a trip day-log). Pulls the
@@ -538,6 +542,7 @@ export async function getLogSummaryData(logId: string): Promise<LogSummaryData |
           type: log.activitySpot.type,
         }
       : null,
+    strava: parseStravaData(log.stravaData),
     metrics: log.metrics,
     hasSessionMetricValues: log.sessionMetricValues.length > 0,
     climbAttempts: log.climbAttempts.map((a) => ({
