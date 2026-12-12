@@ -18,7 +18,8 @@ import type { ClimbOutcome, ClimbGradeSystem } from "@/lib/climb-types";
 import type { LogSummaryData } from "@/lib/log-summary";
 import WeatherBadge from "@/app/components/WeatherBadge";
 import { gearTypeMeta } from "@/lib/gear-types";
-import { snowRunTotals, type SnowRun } from "@/lib/snow-runs";
+import { SNOW_RUN_SPORTS, SNOW_TOTAL_KEYS, formatVerticalFt, snowDayTotals, type SnowRun } from "@/lib/snow-runs";
+import { SPORT_LOG_CONFIG } from "@/app/routines/sportLogConfig";
 import {
   describePoolSwimSet,
   formatPoolDistance,
@@ -248,17 +249,14 @@ export default function RoutineLogSummary({ data }: { data: LogSummaryData }) {
       {/* Pool swim set list — the workout as written on the whiteboard. */}
       {pool && pool.sets.length > 0 ? <PoolSwimPanel pool={pool} /> : null}
 
-      {/* Generic-sport extras grid — basketball points, surfing wave
-          count, snowboarding runs, etc. Each value renders as a
-          labeled chip; empty extras hides the panel. */}
-      {data.sportData?.kind === "generic-sport" && data.sportData.runList && data.sportData.runList.length > 0 ? (
-        <SnowRunsPanel runs={data.sportData.runList} />
+      {/* Snow sports get their own totals panel; the extras grid takes the
+          rest (basketball points, surfing wave count, conditions). */}
+      {data.sportData?.kind === "generic-sport" && SNOW_RUN_SPORTS.has(data.sportData.sport) ? (
+        <SnowDayPanel runs={data.sportData.runList ?? []} extras={data.sportData.extras} />
       ) : null}
 
-      {data.sportData?.kind === "generic-sport" &&
-      data.sportData.extras &&
-      Object.keys(data.sportData.extras).length > 0 ? (
-        <SportExtrasPanel extras={data.sportData.extras} />
+      {data.sportData?.kind === "generic-sport" && data.sportData.extras ? (
+        <SportExtrasPanel sport={data.sportData.sport} extras={data.sportData.extras} />
       ) : null}
 
       {/* Interval breakdown — only shown when the log has structured
@@ -839,28 +837,42 @@ function PoolSwimPanel({ pool }: { pool: PoolSwimData }) {
   );
 }
 
-function SnowRunsPanel({ runs }: { runs: SnowRun[] }) {
-  const totals = snowRunTotals(runs);
+function SnowDayPanel({ runs, extras }: { runs: SnowRun[]; extras?: Record<string, string | number> }) {
+  const totals = snowDayTotals({ runList: runs, extras });
+  if (totals.laps === 0 && totals.distanceMi === 0 && totals.verticalFt === 0 && runs.length === 0) return null;
+  const stats: Array<[string, string]> = [];
+  if (totals.laps > 0) stats.push(["Runs", String(totals.laps)]);
+  if (totals.verticalFt > 0) stats.push(["Vertical", formatVerticalFt(totals.verticalFt)]);
+  if (totals.distanceMi > 0) stats.push(["Distance", `${totals.distanceMi.toFixed(1)} mi`]);
   return (
     <section style={panel}>
-      <div style={panelHeader}>
-        RUNS · {totals.laps}
-        {totals.distanceMi > 0 ? ` · ${totals.distanceMi.toFixed(1)} MI` : ""}
-      </div>
-      <div style={contentPad}>
-        <div style={{ display: "grid", gap: 6 }}>
-          {runs.map((r, i) => (
-            <div key={i} style={snowRunRow}>
-              <span style={{ fontWeight: 900, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
-                {r.name || "Unnamed run"}
-              </span>
-              <span style={{ opacity: 0.75, whiteSpace: "nowrap" }}>
-                {r.distanceMi !== undefined ? `${r.distanceMi} mi` : ""}
-                {r.laps > 1 ? `${r.distanceMi !== undefined ? " · " : ""}×${r.laps}` : ""}
-              </span>
-            </div>
-          ))}
-        </div>
+      <div style={panelHeader}>ON THE MOUNTAIN</div>
+      <div style={{ ...contentPad, display: "grid", gap: 10 }}>
+        {stats.length > 0 ? (
+          <div style={extrasGrid}>
+            {stats.map(([label, value]) => (
+              <div key={label} style={statCard}>
+                <div style={statLabel}>{label}</div>
+                <div style={statValue}>{value}</div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        {runs.length > 0 ? (
+          <div style={{ display: "grid", gap: 6 }}>
+            {runs.map((r, i) => (
+              <div key={i} style={snowRunRow}>
+                <span style={{ fontWeight: 900, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {r.name || "Unnamed run"}
+                </span>
+                <span style={{ opacity: 0.75, whiteSpace: "nowrap" }}>
+                  {r.distanceMi !== undefined ? `${r.distanceMi} mi` : ""}
+                  {r.laps > 1 ? `${r.distanceMi !== undefined ? " · " : ""}×${r.laps}` : ""}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
     </section>
   );
@@ -878,15 +890,19 @@ const snowRunRow: React.CSSProperties = {
   background: "rgba(255,255,255,0.03)",
 };
 
-function SportExtrasPanel({ extras }: { extras: Record<string, string | number> }) {
+function SportExtrasPanel({ sport, extras }: { sport: string; extras: Record<string, string | number> }) {
+  const shownElsewhere = SNOW_RUN_SPORTS.has(sport) ? SNOW_TOTAL_KEYS : null;
+  const entries = Object.entries(extras).filter(([key]) => !shownElsewhere?.has(key));
+  if (entries.length === 0) return null;
+  const labels = new Map((SPORT_LOG_CONFIG[sport]?.extras ?? []).map((f) => [f.key, f.label]));
   return (
     <section style={panel}>
       <div style={panelHeader}>DETAILS</div>
       <div style={contentPad}>
         <div style={extrasGrid}>
-          {Object.entries(extras).map(([key, value]) => (
+          {entries.map(([key, value]) => (
             <div key={key} style={statCard}>
-              <div style={statLabel}>{prettifyExtraKey(key)}</div>
+              <div style={statLabel}>{labels.get(key) ?? prettifyExtraKey(key)}</div>
               <div style={statValue}>{String(value)}</div>
             </div>
           ))}

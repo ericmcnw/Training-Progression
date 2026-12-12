@@ -3,6 +3,7 @@ import { getAppSession } from "@/lib/auth";
 import { getAppDayRange, toAppYmd } from "@/lib/dates";
 import { getLogDisplayName } from "@/lib/routine-display";
 import { effectiveRoutineDomain, type RoutineDomain } from "@/lib/routines";
+import { SNOW_RUN_SPORTS, snowDayTotals, type SnowDayTotals } from "@/lib/snow-runs";
 
 // Canonical read for "what did the user do in this date window" — the single
 // place that resolves a log's display name (synthetic-routine aware), its
@@ -30,6 +31,8 @@ export type LogWindowRow = {
   elevationGainFt: number | null;
   effort: number | null;
   notes: string | null;
+  /** Snowboarding/skiing day totals from sportData; null for every other log. */
+  snow: SnowDayTotals | null;
 };
 
 export type LogWindowOptions = {
@@ -100,7 +103,15 @@ export async function getLogsInWindow(opts: LogWindowOptions): Promise<LogWindow
       elevationGainFt: log.elevationGainFt,
       effort: log.effort,
       notes: log.notes,
+      snow: snowTotalsFor(log.sportData),
     });
   }
   return rows;
+}
+
+function snowTotalsFor(sportData: unknown): SnowDayTotals | null {
+  const sport = sportData && typeof sportData === "object" ? (sportData as Record<string, unknown>).sport : null;
+  if (typeof sport !== "string" || !SNOW_RUN_SPORTS.has(sport)) return null;
+  const totals = snowDayTotals(sportData);
+  return totals.laps || totals.verticalFt || totals.distanceMi ? totals : null;
 }

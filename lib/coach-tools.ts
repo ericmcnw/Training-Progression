@@ -125,6 +125,9 @@ type LogRow = {
   minutes?: number;
   miles?: number;
   elevationFt?: number;
+  snowRuns?: number;
+  snowVerticalFt?: number;
+  snowMiles?: number;
   effort?: number;
   notes?: string;
 };
@@ -151,6 +154,9 @@ async function getRecentLogs(input: Record<string, unknown>) {
     ...(row.durationSec ? { minutes: Math.round(row.durationSec / 60) } : {}),
     ...(row.distanceMi ? { miles: Math.round(row.distanceMi * 100) / 100 } : {}),
     ...(row.elevationGainFt ? { elevationFt: Math.round(row.elevationGainFt) } : {}),
+    ...(row.snow?.laps ? { snowRuns: row.snow.laps } : {}),
+    ...(row.snow?.verticalFt ? { snowVerticalFt: row.snow.verticalFt } : {}),
+    ...(row.snow?.distanceMi ? { snowMiles: Math.round(row.snow.distanceMi * 10) / 10 } : {}),
     ...(row.effort != null ? { effort: row.effort } : {}),
     ...(trimNote(row.notes) ? { notes: trimNote(row.notes) } : {}),
   }));

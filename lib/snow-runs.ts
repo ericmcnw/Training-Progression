@@ -68,13 +68,40 @@ export function snowRunTotals(runs: SnowRun[]): { laps: number; distanceMi: numb
   return { laps, distanceMi: Math.round(distanceMi * 100) / 100 };
 }
 
+export type SnowDayTotals = { laps: number; distanceMi: number; verticalFt: number };
+
+const positiveNumber = (v: unknown): number | null => {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+// A tracker's day totals (Strava, Slopes) beat the run-list sum: lift-served
+// laps rarely have per-run distances, and vertical only exists as a day total.
+export function snowDayTotals(sportData: unknown): SnowDayTotals {
+  const sd = sportData && typeof sportData === "object" ? (sportData as Record<string, unknown>) : {};
+  const extras = sd.extras && typeof sd.extras === "object" ? (sd.extras as Record<string, unknown>) : {};
+  const fromRuns = snowRunTotals(parseSnowRuns(sd.runList));
+  return {
+    laps: fromRuns.laps || Math.floor(positiveNumber(extras.runs) ?? 0),
+    distanceMi: positiveNumber(extras.distanceMi) ?? fromRuns.distanceMi,
+    verticalFt: Math.round(positiveNumber(extras.verticalFt) ?? 0),
+  };
+}
+
+export const SNOW_TOTAL_KEYS = new Set(["runs", "verticalFt", "distanceMi"]);
+
+export function formatVerticalFt(ft: number): string {
+  return `${ft.toLocaleString("en-US")} ft`;
+}
+
 export type SnowRunStat = { name: string; laps: number; days: number; distanceMi?: number; lastAt: Date };
 
 export type SnowRunSummary = {
   days: number;
   laps: number;
   distanceMi: number;
-  biggestDay: { at: Date; laps: number } | null;
+  verticalFt: number;
+  biggestDay: { at: Date; laps: number; verticalFt: number } | null;
   runs: SnowRunStat[];
 };
 
@@ -83,16 +110,21 @@ export function summarizeSnowRuns(logs: Array<{ performedAt: Date; sportData: un
   const dayKeys = new Set<string>();
   let laps = 0;
   let distanceMi = 0;
+  let verticalFt = 0;
   let biggestDay: SnowRunSummary["biggestDay"] = null;
   const newestFirst = [...logs].sort((a, b) => b.performedAt.getTime() - a.performedAt.getTime());
   for (const log of newestFirst) {
     const runs = parseSnowRuns((log.sportData as Record<string, unknown> | null)?.runList);
-    if (runs.length === 0) continue;
-    const totals = snowRunTotals(runs);
+    const totals = snowDayTotals(log.sportData);
+    if (totals.laps === 0 && totals.distanceMi === 0 && totals.verticalFt === 0) continue;
     dayKeys.add(toAppYmd(log.performedAt));
     laps += totals.laps;
     distanceMi += totals.distanceMi;
-    if (!biggestDay || totals.laps > biggestDay.laps) biggestDay = { at: log.performedAt, laps: totals.laps };
+    verticalFt += totals.verticalFt;
+    const bigger = biggestDay
+      ? totals.verticalFt > biggestDay.verticalFt || (totals.verticalFt === biggestDay.verticalFt && totals.laps > biggestDay.laps)
+      : true;
+    if (bigger) biggestDay = { at: log.performedAt, laps: totals.laps, verticalFt: totals.verticalFt };
     const seenToday = new Set<string>();
     for (const run of runs) {
       if (!run.name) continue;
@@ -106,5 +138,5 @@ export function summarizeSnowRuns(logs: Array<{ performedAt: Date; sportData: un
     }
   }
   const runs = [...byName.values()].sort((a, b) => b.laps - a.laps || b.lastAt.getTime() - a.lastAt.getTime());
-  return { days: dayKeys.size, laps, distanceMi: Math.round(distanceMi * 10) / 10, biggestDay, runs };
+  return { days: dayKeys.size, laps, distanceMi: Math.round(distanceMi * 10) / 10, verticalFt, biggestDay, runs };
 }

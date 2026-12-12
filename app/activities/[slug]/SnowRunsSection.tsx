@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import { formatAppDate } from "@/lib/dates";
 import { SectionCard } from "@/app/progress/ui";
-import type { SnowRunSummary } from "@/lib/snow-runs";
+import { formatVerticalFt, type SnowRunSummary } from "@/lib/snow-runs";
 
 const TOP_RUNS = 8;
 
@@ -21,16 +21,17 @@ export default function SnowRunsSection({
   return (
     <SectionCard title={title}>
       {summary.days === 0 ? (
-        <div style={emptyStyle}>No named runs logged in this range.</div>
+        <div style={emptyStyle}>No runs logged in this range.</div>
       ) : (
         <div style={{ display: "grid", gap: 12 }}>
           <div style={statsRow}>
-            <Stat value={String(summary.laps)} label={summary.laps === 1 ? "run" : "runs"} />
+            {summary.laps > 0 ? <Stat value={String(summary.laps)} label={summary.laps === 1 ? "run" : "runs"} /> : null}
+            {summary.verticalFt > 0 ? <Stat value={summary.verticalFt.toLocaleString("en-US")} label="ft vertical" /> : null}
             {summary.distanceMi > 0 ? <Stat value={summary.distanceMi.toFixed(1)} label="mi" /> : null}
             <Stat value={String(summary.days)} label={summary.days === 1 ? "day" : "days"} />
             {biggestDay && summary.days > 1 ? (
               <Stat
-                value={String(biggestDay.laps)}
+                value={biggestDay.verticalFt > 0 ? formatVerticalFt(biggestDay.verticalFt) : `${biggestDay.laps} runs`}
                 label={`best day, ${formatAppDate(biggestDay.at, { month: "short", day: "numeric" })}`}
               />
             ) : null}

@@ -122,6 +122,8 @@ export const SPORT_LOG_CONFIG: Record<string, SportLogConfig> = {
     ],
     extras: [
       { key: "runs", label: "Run count", type: "number", numericHint: "integer" },
+      { key: "verticalFt", label: "Vertical (ft)", type: "number", numericHint: "integer", placeholder: "e.g. 7782" },
+      { key: "distanceMi", label: "Distance (mi)", type: "number", numericHint: "decimal", placeholder: "e.g. 12.6" },
       { key: "conditions", label: "Conditions", type: "text", placeholder: "e.g. groomers, fresh pow, icy" },
     ],
   },
@@ -135,6 +137,8 @@ export const SPORT_LOG_CONFIG: Record<string, SportLogConfig> = {
     ],
     extras: [
       { key: "runs", label: "Run count", type: "number", numericHint: "integer" },
+      { key: "verticalFt", label: "Vertical (ft)", type: "number", numericHint: "integer", placeholder: "e.g. 7782" },
+      { key: "distanceMi", label: "Distance (mi)", type: "number", numericHint: "decimal", placeholder: "e.g. 12.6" },
       { key: "conditions", label: "Conditions", type: "text", placeholder: "e.g. groomers, fresh pow, icy" },
     ],
   },
